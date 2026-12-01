@@ -15,7 +15,7 @@ compatibility: >-
   tesseract with chi_sim (OCR), an OpenAI-compatible
   image or transcription API configured in .env.
 metadata:
-  version: "0.5.0"
+  version: "0.6.0"
   repository: "https://github.com/chans-gh/Image-Passage-IP"
   language: "zh-CN"
 title: "图文策划与出图"
@@ -39,7 +39,7 @@ read_when:
 任何配置、授权和用户要求都不能覆盖：
 
 1. **不虚构**来源、亲测、经历、数据、官方结论、评论和用户反馈。明确标注的示例可以用，但不能改称真实证据。
-2. **如实报告**：不把未完成说成已完成；免确认授权不说成用户看图确认过；无法检查的页写「未经视觉检查」。
+2. **如实报告**：不把未完成说成已完成；免确认授权不说成用户看图确认过；无法检查的页写「未经视觉检查」；**没有看图证据不得写「通过」**——`qa.md` 缺「看图：是｜<看到什么>」时，`pass` 不成立。
 3. **素材保真**：真实截图和照片的关键文字、数值、状态不被改变；需要保真的素材以**参考图**方式交给生图模型，并明确要求原样嵌入、不重画。
 4. **一页一图**：每张正式图片只对应一页；不用多页拼版、合集裁切冒充单页。
 5. **信息隔离**：生成某一页时，只把这一页的规格单、风格锁和参考图交给出图环节。
@@ -70,7 +70,7 @@ read_when:
 | ⑦ P1 与风格锁 | 生成封面；确认后写风格锁（13 项参数、描述版、精确版） | `page-generation.md`、`visual-system.md` 第五节 | `palette.py resolve` |
 | ⑧ 逐页生成 | 规格单 → 编译 → 生成 → 质检 → 采用 / 阻塞 | `page-generation.md` 第六节 | `workspace.py page / adopt / block`、`call_image_api.py`、`check_copy.py --spec-dir` |
 | ⑨ 文案复核 | 按已采用的图核对文案；无矛盾则同步 | `copywriting.md` | `check_copy.py` |
-| ⑩ 复核交付 | 发布前清单；状态一致性；交付报告 | `qa-checklist.md` 第 I 节、`workflow.md` 第七节 | `workspace.py status` |
+| ⑩ 复核交付 | 发布前清单；`workspace.py gate` 总检（未看图即不可交付）；交付报告写明质检方式 | `qa-checklist.md` 第 I、J 节、`workflow.md` 第七节 | `workspace.py gate`、`status` |
 | ⑪ 存为默认 | 问一次是否把本次选择存进 profile | `onboarding.md` 第四节 | — |
 
 **默认的两个确认节点**（完整套图）：确认策划与全部文字、确认 P1。F1 单图只确认策划。用户说「直接出」「不用确认」时按授权执行，并在报告里写「授权采用」。
@@ -148,4 +148,4 @@ image-passage-work/<项目名>/
 
 ## 交付报告（简版）
 
-完成或中断时按 `workflow.md` 第七节：先按顺序给出标题、正文、图片、首条评论，再报告交付了什么（页数、文件位置）、确认与授权情况、质检方式（看图 / 脚本 / 未经视觉检查）、未完成和待补的项、需要用户核实的事（事实、素材权利）。最后问一次是否把本次选择存为账号默认。
+完成或中断时按 `workflow.md` 第七节：先按顺序给出标题、正文、图片、首条评论，再报告交付了什么（页数、文件位置）、确认与授权情况、**质检方式（visual / script+ocr / unchecked）与未质检页号**、未完成和待补的项、需要用户核实的事（事实、素材权利）。交付前跑一次 `workspace.py gate`；不通过就不交付，先按 `qa-checklist.md` 第 J 节人工抽查。最后问一次是否把本次选择存为账号默认。

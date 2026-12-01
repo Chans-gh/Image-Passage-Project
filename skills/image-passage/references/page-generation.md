@@ -120,7 +120,11 @@ python3 scripts/call_image_api.py --prompt-file <项目>/pages/P01/prompt.md \
 
 含保真素材的页，无论哪种 `qa_mode` 都要逐项核对关键文字、数值与状态是否与素材一致（`visual-system.md` 第八节）；不一致即该页失败。
 
-结果写进 `pages/PNN/qa.md`（每个版本一段：版本、检查方式、问题、结论）。
+结果写进 `pages/PNN/qa.md`（每个版本一段：版本、检查方式、看图证据、问题、结论）。模板见 `templates/qa.md`。
+
+**`pass` 必须有看图证据**：`qa.md` 里要有一行 `- 看图：是｜<看到什么>`（例如「整页 1 张，标题、3 段正文、页码 2/4 可辨认」）。只有「结论：通过」而没有这一行，`workspace.py gate` 会判为不可交付——epo2 曾出现 ViewImage 返回「当前模型不支持图像」但仍写「逐字通过」的情况，这条规则就是为它设的。
+
+`script+ocr` / `unchecked` 只能写「脚本通过，未经视觉检查」或「未检查」，不能写「逐字通过」。
 
 ### 5. 修正、采用或阻塞
 
@@ -130,6 +134,8 @@ python3 scripts/workspace.py adopt <项目名> P03 v1 --qa pass-script-only   # 
 python3 scripts/workspace.py adopt <项目名> P03 v1 --qa unchecked          # 无法检查，报告里注明
 python3 scripts/workspace.py block <项目名> P05 "缺少换盆后的照片"
 ```
+
+`--qa` 必填，不传会直接报错；本轮 `qa_mode ≠ visual` 时传 `pass` 会被拒绝——这是有意的，避免「没看图也算通过」。
 
 `adopt` 把版本复制到 `final/P03.png` 并更新 `state.json`。能在现有条件下修正的问题先修正；缺素材等确实受阻的页记为待处理，不标完成。
 
@@ -146,6 +152,7 @@ python3 scripts/workspace.py block <项目名> P05 "缺少换盆后的照片"
 - 需要从合集裁切才能得到当前页；交付的是整套预览。
 - 上图文字与规格单不一致（错字、漏字、多字、乱码）。
 - 保真素材的关键内容被改变。
+- 标了 `--qa pass`，但 `qa.md` 没有看图证据（等于「无证据的通过」）。
 
 单页内部的卡片、漫画分格或对象编号本身不构成失败，但要检查它们是否服务一个核心观点。
 

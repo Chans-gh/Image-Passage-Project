@@ -1,6 +1,6 @@
 {
   "name": "image-passage",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Plans and produces image-text posts for Xiaohongshu and WeChat: title, body, images and first comment",
   "author": {
     "name": "chans-gh"
