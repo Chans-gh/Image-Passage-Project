@@ -4,9 +4,12 @@
     python3 workspace.py init                     # 建立 image-passage-work/ 和 profile.md
     python3 workspace.py new <项目名> [--platform xiaohongshu|wechat-tietu|both]
     python3 workspace.py page <项目名> P03
-    python3 workspace.py adopt <项目名> P03 v2     # 记录采用版本并复制到 final/
+    python3 workspace.py adopt <项目名> P03 v2 --qa pass
+                                                  # 记录采用版本并复制到 final/
+                                                  # --qa 必填：pass / pass-script-only / unchecked
     python3 workspace.py block <项目名> P03 "原因"  # 记为待处理
-    python3 workspace.py status <项目名>           # 进度与一致性检查
+    python3 workspace.py status <项目名> [--strict]  # 进度、质检分布与一致性检查
+    python3 workspace.py gate <项目名> [--allow-legacy]  # 交付前总检，未看图即不可交付
     python3 workspace.py list
 
 只依赖 Python 标准库。工作区位置：$IMAGE_PASSAGE_WORKDIR 或 ./image-passage-work
@@ -25,6 +28,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import ASSETS_DIR, TEMPLATES_DIR, die, load_json, workdir  # noqa: E402
 
 PAGE_RE = re.compile(r"^P(\d{1,3})$", re.I)
+
+QA_VISUAL = ("pass", "visual")
+QA_SCRIPT = ("pass-script-only", "script+ocr", "script")
+
+
+def qa_kind(qa: str | None) -> str:
+    """把历史遗留的 qa 写法归一：visual / script / unchecked / missing。"""
+    if qa in QA_VISUAL:
+        return "visual"
+    if qa in QA_SCRIPT:
+        return "script"
+    if qa == "unchecked":
+        return "unchecked"
+    return "missing"
 
 
 def now() -> str:
@@ -118,6 +135,15 @@ def cmd_page(args: argparse.Namespace) -> None:
     if not spec.exists():
         spec.write_text(fill((TEMPLATES_DIR / "spec.md").read_text(encoding="utf-8"),
                              PAGE=page, NUM=str(int(page[1:])), TOTAL=str(total)), encoding="utf-8")
+    qa = pdir / "qa.md"
+    if not qa.exists():
+        tpl = TEMPLATES_DIR / "qa.md"
+        if not tpl.is_file():
+            die(f"缺少质检模板 {tpl}：技能目录不完整，请补齐 templates/qa.md 后重试")
+        stamp = now()
+        qa.write_text(fill(tpl.read_text(encoding="utf-8"),
+                           PAGE=page, NUM=str(int(page[1:])), TOTAL=str(total),
+                           DATE=stamp[:10], TIME=stamp[11:16]), encoding="utf-8")
     entry = state.setdefault("pages", {}).setdefault(page, {})
     entry.setdefault("status", "todo")
     entry.setdefault("versions", [])
@@ -135,16 +161,26 @@ def cmd_adopt(args: argparse.Namespace) -> None:
     if not src.is_file():
         die(f"找不到 {src}")
     state = read_state(project)
+    qa_mode = (state.get("render") or {}).get("qa_mode")
+    if args.qa is None:
+        die("缺 --qa：逐页看过图传 --qa pass；只跑了脚本传 --qa pass-script-only；没看图传 --qa unchecked")
+    if args.qa in ("pass", "visual") and qa_mode != "visual":
+        die(f"本轮 qa_mode={qa_mode or '未设置'}，不是 visual，不能标 pass。"
+            "请传 --qa pass-script-only（只跑了脚本）或 --qa unchecked（没看图）")
+    qa_value = "pass" if args.qa in ("pass", "visual") else args.qa
     entry = state.setdefault("pages", {}).setdefault(page, {"versions": []})
     if version not in entry.setdefault("versions", []):
         entry["versions"].append(version)
     entry["adopted"] = version
     entry["status"] = "done"
-    entry["qa"] = args.qa
+    entry["qa"] = qa_value
+    entry["qa_checked_at"] = now()
     entry.pop("blocked_reason", None)
     shutil.copy(src, project / "final" / f"{page}.png")
-    write_state(project, state, f"{page} 采用 {version}（质检：{args.qa}）")
-    print(f"{page} 采用 {version} → final/{page}.png")
+    write_state(project, state, f"{page} 采用 {version}（质检：{qa_value}）")
+    print(f"{page} 采用 {version} → final/{page}.png（qa：{qa_value}）")
+    if qa_value != "pass":
+        print("提醒：本页未经视觉检查，交付前需逐张人工抽查，报告里注明「未经视觉检查」")
 
 
 def cmd_block(args: argparse.Namespace) -> None:
@@ -204,6 +240,8 @@ def cmd_status(args: argparse.Namespace) -> None:
 
     expected = [f"P{i:02d}" for i in range(1, int(total) + 1)] if isinstance(total, int) and total > 0 else sorted(pages)
     counts = {"done": 0, "blocked": 0, "todo": 0}
+    qa_counts = {"visual": 0, "script": 0, "unchecked": 0, "missing": 0}
+    unverified: list[str] = []
     for page in expected:
         entry = pages.get(page)
         if not entry:
@@ -212,11 +250,25 @@ def cmd_status(args: argparse.Namespace) -> None:
             continue
         status = entry.get("status", "todo")
         adopted = entry.get("adopted")
+        qa = entry.get("qa")
+        kind = qa_kind(qa)
         extra = f"  原因：{entry['blocked_reason']}" if status == "blocked" else ""
         print(f"  {page}  {status:<8} 采用：{adopted or '-'}"
-              f"  版本：{','.join(entry.get('versions', [])) or '-'}{extra}")
+              f"  版本：{','.join(entry.get('versions', [])) or '-'}"
+              f"  qa：{qa or '-'}{extra}")
         counts["done" if status == "done" else "blocked" if status == "blocked" else "todo"] += 1
         if status == "done":
+            if kind == "visual":
+                qa_counts["visual"] += 1
+            elif kind == "script":
+                qa_counts["script"] += 1
+                unverified.append(page)
+            elif kind == "unchecked":
+                qa_counts["unchecked"] += 1
+                unverified.append(page)
+            else:
+                qa_counts["missing"] += 1
+                unverified.append(page)
             if not adopted or not (project / "pages" / page / f"{adopted}.png").is_file():
                 issues.append(f"{page} 标为完成，但采用版本文件不存在")
             if not (project / "final" / f"{page}.png").is_file():
@@ -233,10 +285,139 @@ def cmd_status(args: argparse.Namespace) -> None:
     if "{{" in copy or not re.search(r"^## 标题\s*\n\s*\S", copy, re.M):
         issues.append("copy.md 尚未填写标题")
     print(f"完成 {counts['done']} · 待处理 {counts['blocked']} · 未完成 {counts['todo']}")
+    print(f"质检：visual {qa_counts['visual']} ｜ 仅脚本 {qa_counts['script']} ｜ "
+          f"未看图 {qa_counts['unchecked']} ｜ 缺记录 {qa_counts['missing']}")
+    if unverified:
+        print(f"⚠ {len(unverified)} 页未经视觉检查：{', '.join(unverified)}"
+              " —— 发布前必须逐张人工抽查（标题、正文逐字、序号、页码、多余文字）")
     if issues:
         print("需要注意：")
         for item in issues:
             print("  - " + item)
+    if getattr(args, "strict", False) and unverified:
+        sys.exit(2)
+    sys.exit(0)
+
+
+MANUAL_CHECK_HINT = "标题、正文逐字、序号、页码、多余文字"
+
+
+def qa_evidence(page_dir: Path) -> tuple[bool, str]:
+    """qa.md 里是否留下了可核验的看图证据。
+
+    只认这一行：`- 看图：是｜<看到什么>`；`- 看图：否` 或空描述都不算。
+    校验的是「有没有证据」，不判断描述写得好不好。
+    """
+    path = page_dir / "qa.md"
+    if not path.is_file():
+        return False, "缺少 qa.md"
+    text = re.sub(r"(?s)<!--.*?-->", "", path.read_text(encoding="utf-8"))
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line.startswith("- 看图："):
+            continue
+        rest = line[len("- 看图："):].strip()
+        if rest.startswith("否"):
+            return False, "qa.md 记录为未看图"
+        if not rest.startswith("是"):
+            return False, "「看图：」只能写「是」或「否」"
+        parts = re.split(r"[｜|]", rest, maxsplit=1)
+        if len(parts) < 2 or len(parts[1].strip()) < 4:
+            return False, "「看图：是」缺少看图返回描述"
+        return True, ""
+    return False, "qa.md 缺少「看图：」行"
+
+
+def cmd_gate(args: argparse.Namespace) -> None:
+    """交付前总检：未看图、无证据、页数不齐都不许交付。"""
+    project = project_dir(args.name)
+    state = read_state(project)
+    render = state.get("render") or {}
+    qa_mode = render.get("qa_mode")
+    total = (state.get("config") or {}).get("pages_total")
+    pages = state.get("pages") or {}
+    errors: list[str] = []
+    warnings: list[str] = []
+
+    finals = sorted(p.stem for p in (project / "final").glob("P*.png"))
+    if not isinstance(total, int) or total <= 0:
+        message = "config.pages_total 未设置，无法核对页数"
+        if args.allow_legacy:
+            warnings.append(message)
+            total = max(len(finals), len(pages))
+        else:
+            errors.append(message)
+            total = 0
+    expected = [f"P{i:02d}" for i in range(1, total + 1)]
+    for page in [p for p in expected if p not in finals]:
+        errors.append(f"{page} 缺少 final/{page}.png")
+    for page in [p for p in finals if p not in expected]:
+        errors.append(f"final/ 中有策划之外的页：{page}")
+
+    stats = {"visual": 0, "script": 0, "unchecked": 0}
+    need_manual: list[str] = []
+    for page in expected:
+        entry = pages.get(page) or {}
+        status = entry.get("status")
+        if status != "done":
+            errors.append(f"{page} 未完成（{status or 'todo'}）")
+            continue
+        qa = entry.get("qa")
+        kind = qa_kind(qa)
+        legacy = args.allow_legacy and not entry.get("qa_checked_at")
+        if kind == "visual":
+            if qa_mode != "visual":
+                message = f"{page} 标为 pass，但本轮 qa_mode={qa_mode or '未设置'}，不是 visual"
+                if legacy:
+                    warnings.append(message)
+                else:
+                    errors.append(message)
+                need_manual.append(page)
+            else:
+                ok, why = qa_evidence(project / "pages" / page)
+                if ok:
+                    stats["visual"] += 1
+                else:
+                    message = f"{page} 标为 pass，但质检记录不成立：{why}"
+                    if legacy:
+                        warnings.append(message)
+                    else:
+                        errors.append(message)
+                    need_manual.append(page)
+        elif kind == "script":
+            stats["script"] += 1
+            need_manual.append(page)
+        elif kind == "unchecked":
+            stats["unchecked"] += 1
+            need_manual.append(page)
+        else:
+            message = f"{page} 缺少 qa 记录，无法确认质检方式"
+            if legacy:
+                warnings.append(message)
+            else:
+                errors.append(message)
+            need_manual.append(page)
+
+    print(f"交付检查：{state.get('project')}  共 {total} 页  qa_mode={qa_mode or '未设置'}")
+    print(f"  final：{len(finals)}/{total} 页" if total else f"  final：{len(finals)} 页（页数未设置）")
+    print(f"  质检：visual {stats['visual']} ｜ 仅脚本 {stats['script']} ｜ 未看图 {stats['unchecked']}")
+    if need_manual:
+        message = f"{len(need_manual)} 页未经视觉检查或缺乏证据：{', '.join(need_manual)}"
+        if args.allow_legacy:
+            warnings.append(message)
+        else:
+            errors.append(message)
+    for item in warnings:
+        print("  ⚠ " + item)
+    for item in errors:
+        print("  ✗ " + item)
+    if need_manual:
+        print(f"  需人工抽查：{', '.join(need_manual)}")
+        print(f"  逐张核对：{MANUAL_CHECK_HINT}")
+    if errors:
+        print("结论：不可交付（先处理上面的 ✗）")
+        sys.exit(1)
+    print("结论：可交付" + ("（有历史告警）" if warnings else ""))
     sys.exit(0)
 
 
@@ -262,14 +443,20 @@ def main() -> None:
     p = sub.add_parser("page"); p.add_argument("name"); p.add_argument("page")
     p.set_defaults(func=cmd_page)
     p = sub.add_parser("adopt"); p.add_argument("name"); p.add_argument("page"); p.add_argument("version")
-    p.add_argument("--qa", default="pass", choices=["pass", "pass-script-only", "unchecked"])
+    p.add_argument("--qa", default=None, choices=["pass", "visual", "pass-script-only", "unchecked"],
+                   help="必填：pass=逐页看过图；pass-script-only=只跑了脚本；unchecked=没看图")
     p.set_defaults(func=cmd_adopt)
     p = sub.add_parser("block"); p.add_argument("name"); p.add_argument("page"); p.add_argument("reason")
     p.set_defaults(func=cmd_block)
     p = sub.add_parser("state"); p.add_argument("name"); p.add_argument("key"); p.add_argument("value")
     p.add_argument("--event", default=None)
     p.set_defaults(func=cmd_state)
-    p = sub.add_parser("status"); p.add_argument("name"); p.set_defaults(func=cmd_status)
+    p = sub.add_parser("status"); p.add_argument("name")
+    p.add_argument("--strict", action="store_true", help="有未看图页时退出码 2")
+    p.set_defaults(func=cmd_status)
+    p = sub.add_parser("gate"); p.add_argument("name")
+    p.add_argument("--allow-legacy", action="store_true", help="历史项目缺证据时降级为警告")
+    p.set_defaults(func=cmd_gate)
     p = sub.add_parser("list"); p.set_defaults(func=cmd_list)
     args = parser.parse_args()
     args.func(args)

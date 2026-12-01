@@ -2,6 +2,33 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [0.6.0] - 2026-12-01
+
+### 变更（破坏性）
+
+- `workspace.py adopt` 的 `--qa` 由默认 `pass` 改为 **必填**：不传直接报错。`pass` 不能是默认值，否则「没声明」等于「通过」。可选值 `pass` / `pass-script-only` / `unchecked`；本轮 `qa_mode ≠ visual` 时传 `pass` 会被拒绝。
+- `SKILL.md` 不可覆盖原则 2 补「没有看图证据不得写「通过」」：`qa.md` 缺 `看图：是｜<看到什么>` 时 `pass` 不成立。
+
+### 新增
+
+- `templates/qa.md`：逐页质检记录模板，`workspace.py page` 建页时自动铺到 `pages/PNN/qa.md`，默认写「未检查」，并给出 `visual` / `script+ocr` / `unchecked` 三种正确写法示例。
+- `workspace.py gate`：交付前总检，页数不齐、未完成、标 `pass` 无看图证据、`qa_mode` 不符即判不可交付（退出码 1）；`--allow-legacy` 供缺少 `qa_checked_at` 的历史项目降级为警告。
+- `workspace.py qa_evidence()`：只认 `- 看图：是｜<看到什么>` 这一行，写「否」或描述少于 4 字都不算。校验的是「有没有证据」，不评判描述质量。
+- `workspace.py status --strict`：有未看图页时退出码 2；`status` 增质检分布（visual / 仅脚本 / 未看图 / 缺记录）并列出未看图页号。
+- `qa-checklist.md` 新增 **J 节「人工抽查」**：`qa_mode ≠ visual` 时的兜底是人的眼睛而不是再问模型一次（ViewImage 可能空返回却写通过），给出「每页 3 分钟五看」与记录表。I 节增 `gate` 通过检查。
+- `render-routing.md` 新增「质检方式与交付」对照表：三种 `qa_mode` 各能检查什么、交付时该做什么。
+- `env_check.py` 报告增加 `delivery` 块，`qa_mode ≠ visual` 时打印「未做视觉质检：交付前必须逐张人工抽查」。
+
+### 修复
+
+- `workspace.py page` 硬读 `templates/qa.md` 且无存在性检查，模板缺失时抛 `FileNotFoundError` 堆栈；改为明确中文错误提示。
+- `workflow.md` 交付报告模板改为 `**质检方式**`、`**未质检页**` 两行必填，并要求交付前跑 `gate`。
+
+### 说明
+
+- 起因：epo2 极致档 `deep-model` 阶段 `ViewImage` 连续 5 次返回「当前模型不支持图像」，子代理仍在 `qa.md` 写「逐字通过」并 adopted 成品。同轮 epo1 另有三档 `qa_mode` 静默降级、脚本全绿却掩盖 10 页图纸缺陷。旧规则只要求「结论：通过」，不要求证明看过图。
+- 迁移：存量项目补 `--allow-legacy` 可继续交付，但报告仍需写明质检方式与未看图页号。
+
 ## [0.5.0] - 2026-11-16
 
 ### 新增

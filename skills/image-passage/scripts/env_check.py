@@ -104,6 +104,12 @@ def main() -> None:
         "reference_support": ref,
         "qa_mode": qa,
         "capabilities": {"generate": gen, "see": args.can_see},
+        "delivery": {
+            "qa_mode": qa,
+            "manual_spot_check_required": qa != "visual",
+            "warning": None if qa == "visual" else
+                       "未做视觉质检：交付前必须逐张人工抽查（标题、正文逐字、序号、页码、多余文字）",
+        },
         "checks": {
             "python": sys.version.split()[0],
             "pillow": pillow_ok,
@@ -132,6 +138,8 @@ def main() -> None:
     print(f".env：{report['env']['env_file'] or '未找到'}  RENDER_MODE={mode_cfg}  图片 API：{report['env']['IMAGE_API']['key']}"
           f"  语音转写：{report['env']['TRANSCRIBE_API']}")
     print(f"工作区：{report['env']['workdir']}")
+    if report["delivery"]["warning"]:
+        print(f"⚠ {report['delivery']['warning']}")
     for n in notes:
         print("· " + n)
 

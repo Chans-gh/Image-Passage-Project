@@ -18,7 +18,7 @@ Working language for users is Simplified Chinese. Work files go to `./image-pass
 |---|---|
 | `skills/image-passage/SKILL.md` | Skill entry: non-overridable principles, stage table ⓪–⑪, routes, scripts, reference index. Keep under 500 lines. |
 | `skills/image-passage/references/` | Rule definitions (Chinese). One topic per file; see the ownership table below. |
-| `skills/image-passage/templates/` | Files copied into a project by `workspace.py` (`plan.md`, `spec.md`, `style-lock.md`, `state.json`, `copy.md`, `profile.md`, `character.md`, `inputs.md`, `prompt.md`). |
+| `skills/image-passage/templates/` | Files copied into a project by `workspace.py` (`plan.md`, `spec.md`, `style-lock.md`, `state.json`, `copy.md`, `profile.md`, `character.md`, `inputs.md`, `prompt.md`, `qa.md`). |
 | `skills/image-passage/scripts/` | Python 3.9+ scripts. Standard library plus `requirements.txt`. |
 | `skills/image-passage/assets/` | Data used by scripts: `colors.json` (colour names → HEX), `platforms.json` (limits, `verified` flag). |
 | `skills/image-passage/agents/openai.yaml` | Codex display metadata. |
@@ -42,6 +42,7 @@ Some rules are mirrored in code or data. Change both sides together:
 | Platform limits (`references/platforms/*.md`) | `assets/platforms.json`; `scripts/check_copy.py` (title, body, tags); `scripts/workspace.py status` (image count); the limits line in SKILL.md principle 8 and the READMEs |
 | Final deliverables, first comment, and when the copy is written (`copywriting.md` §十二, §十四) | `templates/copy.md`; `scripts/check_copy.py` (`首条评论` section); `workflow.md` §四 ⑥ (copy written and confirmed with the plan) and §七 report format |
 | Per-page on-image text (`page-generation.md` §四) | `templates/spec.md`; the 逐页策划 section of `templates/plan.md`; `scripts/check_copy.py --plan` / `--spec-dir` (passing both also diffs the two sources, `text-mismatch`) |
+| QA evidence and `qa_mode` (`page-generation.md` §四, `render-routing.md` §二) | `templates/qa.md`; `scripts/workspace.py` (`qa_kind`, `qa_evidence`, `gate`, `adopt --qa`); `scripts/env_check.py` (`delivery`) |
 | Render modes, reference support, `.env` variables (`render-routing.md` §二, §四) | `.env.example`; `scripts/env_check.py`; `scripts/call_image_api.py` |
 | Project files and state (`page-generation.md` §十, `SKILL.md`) | `scripts/workspace.py` (`state` writes one field and syncs `updated` / `log`); `templates/state.json` |
 | Profile fields A–H (`onboarding.md` §三) | `templates/profile.md` |

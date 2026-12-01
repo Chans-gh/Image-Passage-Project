@@ -49,6 +49,16 @@ python3 scripts/env_check.py --can-generate no --can-see yes --json   # 机器�
 
 把结论写进 `state.json` 的 `render`：`mode`、`capabilities`、`reference_support`、`qa_mode`、`tool`、`model`、`size`、`quality`、`seed`。
 
+### 质检方式与交付
+
+| `qa_mode` | 能检查的 | 交付动作 |
+|---|---|---|
+| visual | 全部 | 正常交付；`qa.md` 必须留下「看图：是｜<看到什么>」证据 |
+| script+ocr | 图上文字 | 交付说明写明「未经视觉检查」，发布前按 `qa-checklist.md` J 节人工抽查 |
+| unchecked | 无 | 同上，并列出未看图页号；`workspace.py gate` 会拦住 |
+
+`qa_mode ≠ visual` 时，`workspace.py adopt --qa pass` 会被拒绝；交付前必须跑 `workspace.py gate`，有未看图页时退出码非 0。
+
 ### 参考图支持
 
 含真实截图、照片的页依赖参考图。它不支持时，这些页**不能出图**：
