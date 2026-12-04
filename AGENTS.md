@@ -50,6 +50,7 @@ Some rules are mirrored in code or data. Change both sides together:
 | MediaCrawler field mapping and the three limits — approximate metrics, masked author, no image dimensions (`mediacrawler-capture.md` §二) | `scripts/adapt_mediacrawler.py` (`COLLECTOR`, `METRIC_KEYS`, `author_masked`); `scripts/collect_via_mediacrawler.py` (`PLATFORM_ARG`) |
 | Prerequisite items Q1–Q8 (Q3 retired), scenario matrix, and `status` enum (`prerequisites.md` §一, §二, §四) | `scripts/_common.py` (`PREREQ_ITEMS`, `PREREQ_RETIRED`, `PREREQ_SCENARIOS`, `PREREQ_STATUS`, `PREREQ_PASS`); `scripts/workspace.py` (`prereq`, `prereq_blocking`, `status`, `gate`); `scripts/env_check.py` (`--scenario`, `checks.prerequisites`); `templates/state.json` (`prerequisites`) |
 | Candidate table columns and the no-sort rule (`mediacrawler-capture.md` §4.1) | `scripts/collect_via_mediacrawler.py` (`_search_candidates` — no `likes` field, upstream order preserved) |
+| Multi-`--id` boundary: provenance decides, not count (`mediacrawler-capture.md` §4.2, `note-contract.md` §2.1.1) | **No code counterpart by design.** The script passes `--id` through verbatim and cannot tell user-named links from agent-assembled ones. Enforced by workflow only: never build `--id` from candidate-table URLs; one note-record per note. |
 
 ## Conventions
 

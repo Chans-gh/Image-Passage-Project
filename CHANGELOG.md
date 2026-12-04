@@ -2,6 +2,27 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [0.8.1] - 2026-12-04
+
+### 新增：多条 `--id` 的边界口径
+
+`--id` 支持逗号分隔多条，但此前没定义「一次采几条算合规」。查了上游才确认边界必须落在来源而不是条数上：脚本把 `--id` 原样传给 MediaCrawler，上游在 `cmd_arg/arg.py:356` 按逗号 `split` 成列表，逐个采——**这在机制上就是「一组链接的批量遍历」，与 `batch_scan` 同一条代码路径**，脚本没有能力分辨这一组是用户点的还是自己拼的。
+
+`mediacrawler-capture.md` 新增 §4.2，给出四行判断表与三条硬规则：
+
+- 用户自己贴了 3 条并说「都看一下」→ 允许；用户说「把候选全采了」→ 先告知这 N 次访问都记在他账号上，并确认他看过；**agent 把候选表 URL 拼成 `--id`** → 禁止；榜单／话题页／他人表格批量取 → 禁止。
+- 最需要防的是第三行：候选表本来就带 `url` 字段，拼一下就能传，一路绿灯产出 `authorized_by = user_link` 的记录，而用户从没见过这些链接。**候选表的 `url` 是给用户核对用的，不是给 agent 复制粘贴用的。**
+- 多条必须拆成多条独立记录（N 条笔记 → N 个 `note-*.md`），不得把多条笔记的图合并成一条，否则 `note_id` 与 `pages[]` 的对应关系断开，拆解与授权追溯都失效。
+- 明确写明**这条不可由脚本校验**，不为「看起来严谨」加假检查——判据在对话里发生过什么，脚本看不到。
+
+同步：`note-contract.md` §2.1.1 补一段判据（「每条都点得上名」而非「条数少」）；`mediacrawler-capture.md` §七 增两行（agent 代拼 `--id`、合并多条记录）。
+
+### 新增：`collect_via_mediacrawler.py` 参数表
+
+`mediacrawler-capture.md` §3.1。九个参数逐个说明取值、默认值与影响面：`--type` / `--id` / `--keywords` / `--platform` / `--login` / `--home` / `--timeout` / `--skip-cdp-check` / `--json` `--out`。并指出 `--type` 与 `--id`／`--keywords` 互斥，**所以不可能「先搜一遍顺手把结果全采了」**——要采必须另起一次 detail，那次的 `--id` 从哪来正是 §4.2 要回答的问题。
+
+原 §3.1「从 JSON 到 `note-record.md`」顺延为 §3.2。
+
 ## [0.8.0] - 2026-12-04
 
 ### 新增：小红书第三条采集通道 MediaCrawler

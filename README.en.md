@@ -1,6 +1,6 @@
 # Image Passage
 
-[中文](README.md) · MIT License · v0.8.0
+[中文](README.md) · MIT License · v0.8.1
 
 Image Passage plans and produces 3:4 image-plus-text carousel posts for **Xiaohongshu (小红书)** and **WeChat 贴图号**. It turns a sentence, an experience or a pile of material into a full set of post images plus a title, body and tags, ready to publish.
 
