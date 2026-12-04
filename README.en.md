@@ -1,6 +1,6 @@
 # Image Passage
 
-[中文](README.md) · MIT License · v0.3.0
+[中文](README.md) · MIT License · v0.8.0
 
 Image Passage plans and produces 3:4 image-plus-text carousel posts for **Xiaohongshu (小红书)** and **WeChat 贴图号**. It turns a sentence, an experience or a pile of material into a full set of post images plus a title, body and tags, ready to publish.
 
@@ -29,6 +29,7 @@ The skill's working language is Simplified Chinese, because the target platforms
 - **Style lock.** After the cover (P1) is approved, 13 visual parameters are locked. Colours are written as names, and a script derives the HEX values.
 - **Optional account profile.** Start right away, or set up an account profile three ways: a quick setup, a full setup, or extracting your style from screenshots of past posts. At the end of each run, the skill asks once whether to save your choices as defaults.
 - **Many input types.** Text, screenshots, photos, documents (pdf / docx / pptx / xlsx / csv / html), links, audio and video. Audio and video use an optional transcription API, and ffmpeg extracts video frames.
+- **Three collection channels** (see `references/note-contract.md` and the per-platform capture files): Xiaohongshu API (exact metrics, cover only); Xiaohongshu page / MediaCrawler CDP (all inner-page images, approximate metrics); WeChat page (all inner-page images, no metrics — the platform does not publish them).
 - **Optional account character, off by default.** Upload your own character art, or use the built-in prompt templates to generate a reference sheet, expressions and poses.
 - **First comment.** Each post comes with a first comment the account posts itself: extra details, conditions, or a discussion question. It does not repeat the body and contains no engagement bait or off-platform links.
 - **QA.**
@@ -81,7 +82,7 @@ The image and check scripts need Python 3.9+. Run these from the repository root
 pip install -r skills/image-passage/scripts/requirements.txt
 ```
 
-Optional: `ffmpeg` for video frames and audio extraction, and `tesseract` with `chi_sim` for OCR checks.
+Optional: `ffmpeg` for video frames and audio extraction, `tesseract` with `chi_sim` for OCR checks, and [MediaCrawler](https://github.com/NanmiCoder/MediaCrawler) for the Xiaohongshu CDP channel that retrieves inner-page images. MediaCrawler is a separate project with its own virtualenv; the skill only calls it as a subprocess and never imports it. Install it outside this repository, keep a Chrome with remote debugging open, and point the skill at it with `--home` or `MEDIACRAWLER_HOME`. Without it, Xiaohongshu notes yield the cover image only.
 
 To check which route the current environment supports:
 
@@ -97,6 +98,7 @@ You only need `.env` for the `api` route and for audio or video transcription. C
 |---|---|
 | `RENDER_MODE` | `auto` (default) / `native` / `api` |
 | `IMAGE_API_BASE_URL`, `IMAGE_API_KEY`, `IMAGE_API_MODEL` | OpenAI-compatible image API (`/images/generations`, `/images/edits`) |
+| `XHS_API_KEY` | Third-party key for the Xiaohongshu API channel (title and body only; scripts print the length, never the value) |
 | `IMAGE_API_SIZE`, `IMAGE_API_REFERENCE_MODE`, `IMAGE_API_QUALITY` | Size, how reference images are passed, quality parameter |
 | `TRANSCRIBE_API_*` | OpenAI-compatible transcription API (`/audio/transcriptions`) |
 | `IMAGE_PASSAGE_WORKDIR` | Workspace directory |

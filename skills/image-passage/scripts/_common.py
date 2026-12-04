@@ -16,6 +16,28 @@ TEMPLATES_DIR = SKILL_DIR / "templates"
 DEFAULT_WIDTH = 1242
 DEFAULT_HEIGHT = 1656
 
+# 前置条件清单（references/prerequisites.md §二）。编号、名称与场景矩阵是规则的一部分：
+# workspace.py（登记与阻塞判定）与 env_check.py（逐项探测）都从这里取，避免两份漂移。
+# Q3 已停用：接口通道不设核对项，理由见 prerequisites.md §二之末。编号按仓库约定保留不重编。
+PREREQ_ITEMS = {
+    "Q1": "微信图文链接",
+    "Q2": "微信底部互动栏截图（含作者名）",
+    "Q3": "小红书接口 key（XHS_API_KEY，停用）",
+    "Q4": "本机电脑",
+    "Q5": "Chrome 浏览器",
+    "Q6": "该 Chrome 已登录小红书账号",
+    "Q7": "Chrome 远程调试（127.0.0.1:9222）",
+    "Q8": "MEDIACRAWLER_HOME",
+}
+PREREQ_RETIRED = ("Q3",)
+PREREQ_SCENARIOS = {
+    "wechat-ref": ["Q1", "Q2"],
+    "xhs-cdp": ["Q4", "Q5", "Q6", "Q7", "Q8"],
+    "none": [],
+}
+PREREQ_STATUS = ("unconfirmed", "confirmed", "missing", "waived", "not-required")
+PREREQ_PASS = ("confirmed", "waived", "not-required")
+
 
 def _parse_env_file(path: Path) -> dict[str, str]:
     values: dict[str, str] = {}
@@ -55,7 +77,7 @@ def load_env() -> tuple[dict[str, str], Path | None]:
             used = path
             break
     for key, value in os.environ.items():
-        if key.startswith(("RENDER_", "IMAGE_", "TRANSCRIBE_", "OUTPUT_")) and value:
+        if key.startswith(("RENDER_", "IMAGE_", "TRANSCRIBE_", "OUTPUT_", "MEDIACRAWLER_", "XHS_")) and value:
             merged[key] = value
     return merged, used
 

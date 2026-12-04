@@ -86,6 +86,16 @@ Install only if the user wants these features; ask before using a package manage
 |---|---|
 | `ffmpeg` | Video frames and audio extraction from video input |
 | `tesseract` with the `chi_sim` language pack | OCR check of text on generated images |
+| [MediaCrawler](https://github.com/NanmiCoder/MediaCrawler) + a Chrome with remote debugging | The `xhs_cdp` channel: full inner-page images for a Xiaohongshu note the user pointed at. Without it, use `fetch_xhs.py` (cover only) |
+
+MediaCrawler is a **separate project with its own virtualenv** — about 480 MB. The skill never imports it; `collect_via_mediacrawler.py` calls it as a subprocess and `adapt_mediacrawler.py` reads the JSONL it writes. Install it outside this repository:
+
+```bash
+git clone --depth 1 https://github.com/NanmiCoder/MediaCrawler.git
+cd MediaCrawler && uv sync
+```
+
+Then point the skill at it with `--home` or `MEDIACRAWLER_HOME`. It also needs a Chrome instance with remote debugging on (`chrome://inspect/#remote-debugging` → *Allow remote debugging for this browser instance*, port 9222). **Checking that box is only step one: when the skill first connects, Chrome shows a "Allow remote debugging?" prompt — the user must click Allow within 60 seconds or the connection fails.** That prompt grants full control of the browser session, so tell the user what it means before they click. Do **not** add it as a dependency of this skill, and do not vendor or patch it — the adapter is the only place that maps its output.
 
 ## 5. Optional `.env` (image API, transcription)
 

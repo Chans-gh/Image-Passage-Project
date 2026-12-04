@@ -2,6 +2,121 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [0.8.0] - 2026-12-04
+
+### 新增：小红书第三条采集通道 MediaCrawler
+
+- **小红书第三条采集通道：MediaCrawler** `references/mediacrawler-capture.md`。走 CDP 复用本机已登录 Chrome，`collector` 记 `xhs_cdp`。**数据与 `xhs_page` 平级**——内页图全、互动数是页面值（`1.5万` 这类约数），没有精度优势；选它的理由是稳定性（URL 签名、`xsec_token` 时效、反爬判断都由上游处理），代价是请求记在用户账号上。
+- **`scripts/adapt_mediacrawler.py`**：把 MediaCrawler 写出的 jsonl 映射成契约格式。只读文件、不发请求、不 import 上游模块。复用 `_note.parse_count` 按值判精度。
+- **`scripts/collect_via_mediacrawler.py`**：子进程调用 MediaCrawler 并自动适配。`--type detail` 出契约记录（`authorized_by = user_link`），`--type search` **只出候选表、不进契约**。
+- `note-contract.md` §2.1 增 `xhs_cdp` 枚举，附五档对比表；§2.1.1 改为「`xhs_page` 换 UA、`xhs_cdp` 复用登录态，两者都绕过登录墙」。
+- `check_note_record.py`：`xhs_cdp` 归入 `PAGE_COLLECTORS`，四条页面通道约束全部适用；另加两条专属 —— `xhs-cdp-verified`（`metrics_verified` 必须 false）、`xhs-cdp-source`（互动数来源不能标 `api`）。`TAG_CHANNEL` 增 `xhs_cdp` / `MediaCrawler` / `CDP 通道` / `已登录 Chrome`。
+- `xhs-capture.md` §一 通道表加第三行；`SKILL.md` 分层图、页面通道段、脚本表、参考索引同步；`templates/note-record.md` 的 `collector` 注释加 `xhs_cdp`；`workflow.md` §一 归属表加 `mediacrawler-capture.md`。
+
+### 新增：从装到跑通与排障
+
+`mediacrawler-capture.md` 原先只回答「这条通道是什么、拿到的数据什么质量」，没回答「怎么装起来」和「挂了怎么办」——照它走，第一次调用会卡在登录态或弹框上，而报错提示指不到真正的原因。补三块：
+
+- **§零 从装到跑通**：七步命令，`clone` → `uv sync` → 写 `.env` → 先在 Chrome 登录 → 开调试口 → `env_check.py --scenario xhs-cdp` → `--type detail` → 归一后跑 `check_note_record.py`。附两个硬前提：`SAVE_DATA_OPTION` 必须是 `jsonl`（改成 csv／db／sqlite 会报「没有产出 contents 文件」，把人往登录态上带），`.venv` 位置固定（脚本靠它定位解释器，装到全局会直接报错）。并写明 jsonl 是累积追加、脚本按 `last_modify_ts` 只留本次新增，所以「共 N 条均为旧数据」不代表读文件失败。
+- **§5.1 退出码表**：把脚本里全部分支的出口列成一张表（`0` / `1` 五种原因 / `2` 四种原因 / `3` / `4`），并区分两个最易混的：`3` 是门没开（端口不通，端口检查阶段就拦下，一次请求都没发），`4` 是门开了没让人进（连接被拒，MediaCrawler 已跑起来后静默回退）。拿到 `4` 再去查端口是白费劲。
+- **§5.3 登录态失效怎么恢复**：讲清 CDP 的登录态来自用户的 Chrome，不是来自 `COOKIES`——上游 `COOKIES = ""` 为空不影响正常取数，只有 `pong()` 判失败才会走登录流程，而那时空 cookie 必然登不上。恢复只需跑一次 `--login qrcode`，**二维码显示在用户自己的 Chrome 里**（CDP 复用同一 context，不是终端也不是新窗口）；不写这句，用户会盯着终端等一张不会出现的二维码。同时说明 `--login` 是本脚本参数名（传给上游是 `--lt`），`phone` 未开放——手机号登录要收集手机号与验证码，属明确不索取的信息。
+
+`--skip-cdp-check` 的 help 文案同时修正：原写「仅微信需要，微信走纯 HTTP」，而微信本来就不做这项检查，该开关实际是「小红书端口没开也想硬跑」。
+
+### 新增：前置条件清单（按场景生效）
+
+- **`references/prerequisites.md`**：采集与出图前要用户逐项核对的条件，按场景生效。**微信只在「爆款参照／拆解」时要求 Q1 链接＋Q2 底部互动栏截图**，原创、无参照、只策划不列清单；**小红书只设 `xhs-cdp` 一个场景，要内页图（MediaCrawler）时要求 Q4–Q8**（本机电脑、Chrome、已登录、远程调试、`MEDIACRAWLER_HOME`）。
+- **小红书接口通道不列清单。** 该路没有可核对的东西——key 是否配由调用报错直接反映；且它目前只有短链解析（`fetch_xhs.py` 不实现接口调用），列一条无法被满足的核对项只会把清单做虚。原先的 Q3 标为停用，编号保留不重编。
+- 每个条件固定九项：适用场景、是否必需、获取方式（逐步）、格式／规格、用途、缺失影响、缺失降级、确认方式、隐私与授权边界。
+- **首次进流程在对话里输出清单**，只列本场景的条目、一句一项、逐项可勾选；逐项确认后才继续取数。中途换通道只补那一条的清单。
+
+### 新增：选题不默认走爆款路径
+
+- **`workflow.md` §四 ①之二**：按顺序判断，前一条成立就不再往下问 —— ① 用户说了原创／不用参照／只策划 → 直接零参照推进，不问、不给清单；② 没说且需要选题或封面钩子 → **只问一次**「要不要先看同类笔记」，两选项并列（先出候选表／直接按素材做），**默认推荐先出候选表**，同时说明采集代价（微信 Q1–Q2、小红书 Q4–Q8）；③ 用户选看同类 → 先核 Q1–Q2 或 Q4–Q8，再跑 `--type search`，产物只是候选表，点名 1 条才走 detail；④ 已有参照 → 给 **1 个主方案＋1 个备选**，每个标明依据来自哪条参照的哪一页、用的哪个 H 或 C 编号。
+- 明确禁止三种说法／做法：承诺判断热度、按未校验互动数排序、用互动数给选题下结论。**「爆款方向」「更抓人」这类无法核对的词不写**，`workflow.md` 里给了合格与不合格的对照例子。
+- 清单的入口从「开始做图文」改为「决定要看同类笔记」：`prerequisites.md` §一、§三 与 `wechat-capture.md` §一 同步，微信「什么都没给」改为先过选题门再给清单。
+- `SKILL.md` 阶段① 与快速路径同步：新增「先看同类笔记」一行，「帮我做一套……」标明不默认看同类。
+
+### 新增：生图角标的处理规则
+
+`page-generation.md` §3.1。native 路线的生图工具会把「AI生成 WORKBUDDY」烧在右下角，与内页底部页码冲突，且交付出去是别人的品牌。规则给出从轻到重的四条路：移页码 → 底栏覆盖 → **不要 inpaint** → **不要裁画幅**。底栏是实测里唯一无副作用的做法（只遮挡、不伪造像素）；三种 inpaint（TELEA／NS／五页中位数遮罩＋纹理迁移）在有方向性纹理的木地板、织物上都会糊成平板或留错位斑，比留着角标更明显。`qa-checklist.md` E 节同步加两条检查：角标必须完整消失或完整被盖、不许出现整块平涂补丁压住正文与标注线。
+
+### 接入点（不只是加文件）
+
+- `workflow.md` ① 增通道选择表：用户给链接要内页图走 `collect_via_mediacrawler.py`，只要标题正文走 `fetch_xhs.py`，给关键词走 `--type search` 出候选表。并写明**未过 `check_note_record.py` 的记录不得进入分析**。
+- `SKILL.md` 阶段表 ① 的参考与脚本列挂上 `mediacrawler-capture.md`、`collect_via_mediacrawler.py`。
+- `env_check.py` 增 `checks.mediacrawler`：只读探测目录、`.venv`、CDP 端口，**不启动进程**。阶段 ③ 跑环境检查时就知道小红书有没有内页图通道，不必等到取数失败才发现。路径只认 `MEDIACRAWLER_HOME`，不扫盘猜。
+- `AGENTS.md` 镜像表增两行（`collector` 枚举 → `check_note_record.py`；MediaCrawler 字段映射 → 两个适配脚本），验证一节增无网适配器检查与 `collect_via_mediacrawler.py` 的三条退出码。
+- `INSTALL.md` 可选工具表增 MediaCrawler，写明它在仓库外独立安装、不 vendor、不 patch。
+- `README.md` / `README.en.md` 功能与依赖两节同步。
+- `templates/state.json` 增 `prerequisites`：`scenario` / `checked_at` / `items` / `note`。每个条目记 `required` 与 `status`。
+- `workspace.py` 增 `prereq` 子命令：`--scenario` 定场景并初始化必需项，`--item` + `--status` 记单项结果，只给项目名则打印勾选清单。`status` 显示「已确认 N/M」，`gate` 把未确认项报成阻塞。
+- **`unconfirmed` 与 `missing` 都阻塞**，只有 `confirmed` / `waived` / `not-required` 能过。`waived` 必须用 `--note` 写明放弃了什么、走哪条降级。
+- `env_check.py` 增 `--scenario`：`checks.prerequisites` 逐项报 `ok` / `missing` / `unknown`。Q1、Q2、Q6 脚本查不了，一律标 `unknown`（打印为 `[?]`），**不冒充通过**。
+- `SKILL.md` 阶段①与参考索引、`workflow.md` §一 归属表与 §四①、`xhs-capture.md` §一、`mediacrawler-capture.md` §1.1 同步；镜像表登记到 `AGENTS.md`。
+
+### 已修的真问题：单图记录绕过授权检查
+
+页面通道四项检查原先全部挂在 `media_count > 1` 上。`xhs_cdp` 的整条记录都来自复用登录态的会话，**1 张图与 13 张图一样绕过了登录墙**，却因门槛不触发而带着空的 `authorized_by` 直接过校验。现改为 `xhs_cdp` 不设门槛；`xhs_page` / `wechat_page` 维持原样（单图可能只是接口封面，没走页面）。
+
+### 已修的真问题：配在 `.env` 里的 `MEDIACRAWLER_HOME` 不生效
+
+三处都只读 `os.environ`，而项目里其他配置一律走 `.env`（`_common.load_env()`）。用户在 `.env` 里按文档填了路径，`env_check.py` 照样报「未设置」，`collect_via_mediacrawler.py` 照样找不到目录——**文档说的配置方式和代码认的配置方式不一致**。现改为：`_common.load_env()` 的合并前缀加 `MEDIACRAWLER_`（进程环境变量仍优先），`env_check.py` 与 `collect_via_mediacrawler.py` 都走 `load_env()`；`.env.example` 补上该项。INSTALL 与 README 里的「用环境变量」保持不变，因为它现在两种写法都认。
+
+### 已修的真问题：候选表按点赞降序排
+
+`--type search` 的候选表原为「图文优先、点赞降序」，代码里是 `rows.sort(key=..., -(x["likes"] or 0))`。这与「不按未校验互动数排序」直接矛盾：MediaCrawler 的互动数是页面值（`1.5万` 这类约数），拿它排序就是把约数当精确值用。
+
+现改为：**候选表只给标题、类型、页数、封面、链接，不列互动数、不排序**，保持上游返回顺序（`collect_via_mediacrawler.py` 的 `_search_candidates`）。「图文优先」保留为类型标注，不再作为排序依据。规则写进 `mediacrawler-capture.md` §4.1，并说明「怎么挑由用户决定，agent 不替他选」——这一步没有可自动判定的标准。
+
+### 已修的真问题：Q7 漏了「允许」这一步
+
+勾选 Allow remote debugging、看到 `Server running at: 127.0.0.1:9222` 只是第一步。**第一次建立连接时 Chrome 会弹「要允许远程调试吗？」，必须在 60 秒内点「允许」**——点「取消」或超时不点，连接直接失败；点左边那个「在设置中关闭」是反向操作，会把调试关掉。**勾选框和弹框是两件事，勾完不等于已授权。**
+
+弹框原文是「请求**完全控制**此 Chrome 会话，包括访问您保存的数据、Cookie 和网站数据，**以及前往任意网址**」——授权范围比「读几个数字」大得多。这一点必须说给用户听，同时写明**能力不等于许可**：本技能只取用户点名的那一条公开笔记页，不读密码或 Cookie。
+
+落点（原先只改了前两处，其余是漏的）：
+
+| 位置 | 补了什么 |
+|---|---|
+| `prerequisites.md` Q7 | 获取方式补第 ④ 步；格式要求改为「监听**且**已点过允许」；缺失影响分清「端口没开 → 退出码 3」与「端口开着没点允许 → 回退，退出码 4」；隐私边界写全弹框原文 |
+| `prerequisites.md` §三 | 小红书场景完整清单示例；「守着屏幕」单独成行 |
+| `prerequisites.md` §四 | Q7 的 `confirmed` 判据明确为「端口在监听」＋「用户说已点允许」两件同时成立；只有前者就填 `confirmed` 等于把未确认当已满足 |
+| `mediacrawler-capture.md` §一 前置成本、§1.1 表格、§五 排查 | 三处都补「允许」；§五 原文写「点『接受』」——**按钮实际是「允许」**，已改；补三种点击结果对照与「点错了怎么办」 |
+| `collect_via_mediacrawler.py` | 文档字符串、退出码 3 的提示、退出码 4 的修法提示，全部补上弹框与「允许」（原文两处写「接受」） |
+| `env_check.py` | **Q7 从 `ok` 改为 `unknown`**：端口在监听不等于连得上，允许点没点过脚本查不了，报 `ok` 就是把未确认当已满足。详情写「在监听；连接时还需在弹框点『允许』」 |
+| `README.md`、`INSTALL.md`、`SKILL.md`、`xhs-capture.md` | 只写「开着远程调试」「勾选」的地方全部补上弹框这一步 |
+
+### 解决的口径冲突：`wechat-capture.md` 原先写「不列清单」
+
+`wechat-capture.md` §二 原先写「不列清单」，与「首次给清单」直接冲突。现改为：**首次进流程给两项清单**，之后单条补件仍用原来的两句话术（只有链接／只有截图），已问过清单就不再重复。
+
+### 核查发现的真缺口：`XHS_API_KEY` 从未被定义
+
+**`XHS_API_KEY` 在此前从未被定义。** `xhs-capture.md` §二 写「鉴权用 `X-API-Key`，值读自本地 `.env`」，但 `.env.example` 没有这一项，`fetch_xhs.py` 也不读它——文档说了一种配置方式，代码和模板都不认。现已在 `.env.example` 补上，`_common.load_env()` 的进程环境变量前缀加 `XHS_`。走接口通道时仍要填，只是它不再作为前置条件清单的一项。
+
+### 通道本身的限制
+
+- **搜索结果不进契约。** 批量搜索的产物直接落成记录等于 `batch_scan`，与 `note-contract.md` §2.1.1 冲突。发现层只出候选表，由人挑出条目再逐条走 detail。
+- **作者名是脱敏值。** MediaCrawler 把昵称换成 `昭***柚`、user_id 换哈希，是它防骚扰的有意设计。`author_masked` 如实标出，不得据此做账号识别或跨笔记聚合。
+- **图片没有宽高。** `image_list` 只有 URL，`width` / `height` 留空，不按 3:4 猜。
+- **CDP 会静默回退。** 上游在 `except` 里直接拉起全新 Playwright 浏览器，日志只有一行 `falling back to standard mode`。回退实例没有用户登录态，本通道的授权前提不成立。`collect_via_mediacrawler.py` 检测到即判失败（退出码 4）。
+- **微信侧不接这条通道。** `fetch_wechat.py` 已能取到同样字段，且是纯 `requests`。MediaCrawler 的微信实现没有增量。
+
+### 安全边界（写进清单，不只是文档承诺）
+
+- 不索取密码、Cookie、验证码；Q6 只要「已登录」这个事实，不接触凭据。
+- 截图先打码再收；`image_tools.py mask` 可后期遮挡。
+- 复用登录态的请求记在**用户账号**上，给对方清单时要说明。
+- **页面通道默认关闭的立场不变**：前置条件齐备不等于授权开通，仍须用户点名这一条链接（`authorized_by = user_link`）。
+- 密钥只报位数，脚本不打印值。
+
+### 实测
+
+样本 `6ac30af6000000001801241b`（13 图）：`image_list` 13 张全部内页；`liked_count` `'1.5万'` → 15000 `approx`；`collected_count` `'3825'` `exact`；作者 `昭***柚`（脱敏）。两次静默失败已修：微信侧 `tag_list` 未优先使用（6 个话题丢成 0 个）、读取累积 jsonl 时把历史记录当成本次结果（按 `last_modify_ts` 过滤）。
+
+两个平台各跑了一遍端到端（`image-passage-work/实测-低情商清单`、`实测-微信收纳清单`）：小红书 11 图经 CDP 通道取到全部内页，压成 8 页交付；微信贴图号 5 图经页面通道取到 2560×3414 原图，5 页交付。两套都过 `workspace.py gate`。过程中暴露并修掉的真问题记在下面「已修」两条里；角标处理规则就是在微信那套上踩出来的。
+
 ## [0.7.0] - 2026-12-04
 
 ### 新增

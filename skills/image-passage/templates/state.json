@@ -5,6 +5,12 @@
   "updated": "",
   "platform": "{{PLATFORM}}",
   "scope": "full",
+  "prerequisites": {
+    "scenario": null,
+    "checked_at": null,
+    "items": {},
+    "note": ""
+  },
   "render": {
     "mode": null,
     "locked": false,

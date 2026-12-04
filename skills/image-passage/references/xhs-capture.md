@@ -4,14 +4,27 @@
 
 拆解与重组在 `note-analysis.md`，那里不区分平台。
 
-小红书有**两条通道**，能拿到的东西不一样：
+小红书有**三条通道**，能拿到的东西不一样：
 
 | 通道 | 走什么 | 内页图 | 互动数 | 默认 |
 |---|---|---|---|---|
 | **接口通道**（§二） | 第三方结构化接口，需 key | ❌ 只有封面 | ✅ 精确整数 | 启用 |
 | **页面通道**（§二之二） | 笔记页内嵌数据，移动 UA | ✅ 全部内页 | ⚠️ 部分为约数 | **需显式启用** |
+| **MediaCrawler**（`mediacrawler-capture.md`） | CDP 复用本机已登录 Chrome | ✅ 全部内页 | ⚠️ 页面上限值 | **需显式调用** |
 
-**页面通道与项目原则冲突，默认不启用。** 细节见 §二之二 与 §六。
+后两条**数据等价**（都是页面值、都有全部内页图），只差取数方式：页面通道换 UA，MediaCrawler 用真实登录态。分成 `xhs_page` 与 `xhs_cdp` 两档记录，是为了能查清「这条到底怎么来的」。
+
+**两条页面类通道都与项目原则冲突，默认不启用。** 细节见 §二之二 与 §六。
+
+**取数前先核对前置条件**：清单按通道生效，条目与九项字段定义在 `prerequisites.md`，本文不重复。**清单的入口是「用户选了要看同类笔记」**——小红书侧不主动问爆款，选题门在 `workflow.md` §四 ①之二，那里问过一次并得到肯定答复，才走到这里。
+
+| 走哪条 | 场景值 | 要核对 |
+|---|---|---|
+| 接口通道（只要标题正文） | **不列清单** | 无。`XHS_API_KEY` 配没配，由调用报错直接反映 |
+| MediaCrawler（要内页图） | `xhs-cdp` | Q4 本机电脑、Q5 Chrome、Q6 已登录、Q7 远程调试（**勾选后连接时还要点「允许」**）、Q8 `MEDIACRAWLER_HOME` |
+| 页面通道（要内页图） | `xhs-cdp` 同口径 | 同上加 9222；**另需用户点名这一条链接** |
+
+**清单不是授权。** 前置条件齐备不等于可以开页面类通道：仍须用户点名这一条（`authorized_by = user_link`），默认关闭的立场不变。
 
 ## 一、能拿到什么
 
@@ -210,7 +223,7 @@ python3 <skill>/scripts/fetch_xhs.py <短链> --allow-page-channel --json
 | `platform` | 固定 `xiaohongshu` | 同 | — |
 | `note_id` | `workId` | `noteId` | — |
 | `url` | `workUrl` | 由 noteId 拼回 | — |
-| `collector` | `xhs_api` | `xhs_page` | — |
+| `collector` | `xhs_api` | `xhs_page` / `xhs_cdp` | — |
 | `title` | `workTitle` | `title` | — |
 | `body` | `workDesc` | `desc` | — |
 | `tags` | 从 `workDesc` 抽 `#话题` | **`tagList[].name`**（别从 `desc` 正则抽，见 §2.2.5） | — |

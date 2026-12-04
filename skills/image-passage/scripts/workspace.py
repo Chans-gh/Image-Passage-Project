@@ -8,6 +8,9 @@
                                                   # 记录采用版本并复制到 final/
                                                   # --qa 必填：pass / pass-script-only / unchecked
     python3 workspace.py block <项目名> P03 "原因"  # 记为待处理
+    python3 workspace.py prereq <项目名> --scenario wechat-ref
+    python3 workspace.py prereq <项目名> --item Q2 --status missing --note "用户说找不到底部栏"
+                                                  # 前置条件清单（references/prerequisites.md）
     python3 workspace.py status <项目名> [--strict]  # 进度、质检分布与一致性检查
     python3 workspace.py gate <项目名> [--allow-legacy]  # 交付前总检，未看图即不可交付
     python3 workspace.py list
@@ -25,7 +28,18 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _common import ASSETS_DIR, TEMPLATES_DIR, die, load_json, workdir  # noqa: E402
+from _common import (  # noqa: E402
+    ASSETS_DIR,
+    PREREQ_ITEMS,
+    PREREQ_PASS,
+    PREREQ_RETIRED,
+    PREREQ_SCENARIOS,
+    PREREQ_STATUS,
+    TEMPLATES_DIR,
+    die,
+    load_json,
+    workdir,
+)
 
 PAGE_RE = re.compile(r"^P(\d{1,3})$", re.I)
 
@@ -194,6 +208,106 @@ def cmd_block(args: argparse.Namespace) -> None:
     print(f"{page} 已记为待处理：{args.reason}")
 
 
+def prereq_blocking(state: dict) -> list[str]:
+    """列出未确认或缺失的必需项（references/prerequisites.md §四）。
+
+    老项目没有 `prerequisites` 字段时返回空：这项检查只对新流程生效，不给已有项目
+    的交付制造意外阻塞。`unconfirmed` 与 `missing` 都算阻塞——「没报错」不等于
+    「已确认」，Q6（已登录）这类脚本查不了的项只能由用户的话支撑。
+    """
+    pre = state.get("prerequisites") or {}
+    items = pre.get("items") or {}
+    need = PREREQ_SCENARIOS.get(pre.get("scenario") or "", [])
+    bad: list[str] = []
+    for key, entry in items.items():
+        if not isinstance(entry, dict):
+            continue
+        if not entry.get("required", key in need):
+            continue
+        status = entry.get("status") or "unconfirmed"
+        if status not in PREREQ_PASS:
+            bad.append(f"{key} {PREREQ_ITEMS.get(key, '')}（{status}）")
+    return bad
+
+
+def cmd_prereq(args: argparse.Namespace) -> None:
+    """登记前置条件清单（references/prerequisites.md）。
+
+    三种用法：`--scenario` 定场景并初始化必需项，`--item` + `--status` 记单项结果，
+    只给项目名（或 `--show`）则打印当前清单。**不写就是不满足**：默认 `unconfirmed`,
+    与 `missing` 一样阻塞取数。
+    """
+    project = project_dir(args.name)
+    state = read_state(project)
+    pre = state.setdefault("prerequisites", {"scenario": None, "checked_at": None, "items": {}, "note": ""})
+    items = pre.setdefault("items", {})
+
+    if args.scenario:
+        if args.scenario not in PREREQ_SCENARIOS:
+            die(f"未知场景 {args.scenario}，可选：{', '.join(PREREQ_SCENARIOS)}")
+        need = PREREQ_SCENARIOS[args.scenario]
+        pre["scenario"] = args.scenario
+        pre["checked_at"] = now()
+        for key in PREREQ_ITEMS:
+            if key in PREREQ_RETIRED:
+                items.pop(key, None)
+                continue
+            entry = items.setdefault(key, {})
+            entry["required"] = key in need
+            if key not in need:
+                entry["status"] = "not-required"
+            elif entry.get("status") in (None, "not-required"):
+                entry["status"] = "unconfirmed"
+        write_state(project, state, f"前置条件场景 = {args.scenario}（需核对 {len(need)} 项）")
+
+    if args.item:
+        key = args.item.strip().upper()
+        if key not in PREREQ_ITEMS:
+            die(f"未知条目 {args.item}，可选：{', '.join(k for k in PREREQ_ITEMS if k not in PREREQ_RETIRED)}")
+        if key in PREREQ_RETIRED:
+            die(f"{key} 已停用：接口通道不设核对项（references/prerequisites.md §二之末）")
+        if not args.status:
+            die("--item 必须同时给 --status")
+        if args.status not in PREREQ_STATUS:
+            die(f"--status 只能是 {', '.join(PREREQ_STATUS)}")
+        if args.status == "waived" and not (args.note or "").strip():
+            die("waived 必须用 --note 写明放弃了什么、走哪条降级")
+        entry = items.setdefault(key, {})
+        entry["status"] = args.status
+        entry["required"] = key in PREREQ_SCENARIOS.get(pre.get("scenario") or "", [])
+        if args.note:
+            entry["note"] = args.note
+        pre["checked_at"] = now()
+        write_state(project, state, f"前置条件 {key} = {args.status}")
+
+    scenario = pre.get("scenario")
+    print(f"前置条件（场景 {scenario or '未定'}）  核对时间：{pre.get('checked_at') or '-'}")
+    if not scenario:
+        print("  尚未定场景：--scenario wechat-ref | xhs-cdp | none")
+        return
+    if not PREREQ_SCENARIOS[scenario]:
+        print("  本场景不需要前置条件（微信原创、无参照或只策划）")
+        return
+    for key in PREREQ_ITEMS:
+        if key in PREREQ_RETIRED:
+            continue
+        entry = items.get(key) or {}
+        status = entry.get("status") or "unconfirmed"
+        if status in ("confirmed", "waived"):
+            mark = "[x]"
+        elif status == "not-required":
+            mark = "[-]"
+        else:
+            mark = "[ ]"
+        note = f"  // {entry['note']}" if entry.get("note") else ""
+        print(f"  {mark} {key} {PREREQ_ITEMS[key]} —— {status}{note}")
+    blockers = prereq_blocking(state)
+    if blockers:
+        print(f"阻塞取数：{len(blockers)} 项未确认或缺失（" + "、".join(b.split(" ")[0] for b in blockers) + "）")
+    else:
+        print("必需项均已确认，可以进入取数")
+
+
 def cmd_state(args: argparse.Namespace) -> None:
     """写 state.json 里的一个字段，并同步 updated 与 log。
 
@@ -237,6 +351,18 @@ def cmd_status(args: argparse.Namespace) -> None:
           f"（{plan.get('confirmed_by') or '-'}）")
     p1 = state.get("anchors", {}).get("P1", {})
     print(f"P1：{p1.get('version') or '未采用'}（{p1.get('status') or '-'}）  共 {total or '?'} 页")
+    pre = state.get("prerequisites") or {}
+    if pre:
+        scenario = pre.get("scenario")
+        if not scenario:
+            print("前置条件：未登记（workspace.py prereq <项目> --scenario wechat-ref | xhs-cdp | none）")
+        else:
+            need = PREREQ_SCENARIOS.get(scenario, [])
+            entries = pre.get("items") or {}
+            confirmed = sum(1 for k in need if (entries.get(k) or {}).get("status") in PREREQ_PASS)
+            blockers = prereq_blocking(state)
+            tail = ("  阻塞：" + "、".join(b.split(" ")[0] for b in blockers)) if blockers else ""
+            print(f"前置条件：{scenario}  已确认 {confirmed}/{len(need)}{tail}")
 
     expected = [f"P{i:02d}" for i in range(1, int(total) + 1)] if isinstance(total, int) and total > 0 else sorted(pages)
     counts = {"done": 0, "blocked": 0, "todo": 0}
@@ -338,6 +464,9 @@ def cmd_gate(args: argparse.Namespace) -> None:
     pages = state.get("pages") or {}
     errors: list[str] = []
     warnings: list[str] = []
+
+    for item in prereq_blocking(state):
+        errors.append(f"前置条件未确认：{item}（references/prerequisites.md，用 workspace.py prereq 登记）")
 
     finals = sorted(p.stem for p in (project / "final").glob("P*.png"))
     if not isinstance(total, int) or total <= 0:
@@ -448,6 +577,13 @@ def main() -> None:
     p.set_defaults(func=cmd_adopt)
     p = sub.add_parser("block"); p.add_argument("name"); p.add_argument("page"); p.add_argument("reason")
     p.set_defaults(func=cmd_block)
+    p = sub.add_parser("prereq"); p.add_argument("name")
+    p.add_argument("--scenario", choices=sorted(PREREQ_SCENARIOS))
+    p.add_argument("--item", help="条目编号：Q1…Q8")
+    p.add_argument("--status", choices=PREREQ_STATUS)
+    p.add_argument("--note", default="")
+    p.add_argument("--show", action="store_true")
+    p.set_defaults(func=cmd_prereq)
     p = sub.add_parser("state"); p.add_argument("name"); p.add_argument("key"); p.add_argument("value")
     p.add_argument("--event", default=None)
     p.set_defaults(func=cmd_state)

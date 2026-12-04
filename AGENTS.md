@@ -46,6 +46,10 @@ Some rules are mirrored in code or data. Change both sides together:
 | Render modes, reference support, `.env` variables (`render-routing.md` §二, §四) | `.env.example`; `scripts/env_check.py`; `scripts/call_image_api.py` |
 | Project files and state (`page-generation.md` §十, `SKILL.md`) | `scripts/workspace.py` (`state` writes one field and syncs `updated` / `log`); `templates/state.json` |
 | Profile fields A–H (`onboarding.md` §三) | `templates/profile.md` |
+| `collector` enum and which channels count as page channels (`note-contract.md` §2.1, §2.1.1) | `scripts/check_note_record.py` (`COLLECTORS`, `PAGE_COLLECTORS`, `TAG_CHANNEL`, `AUTHORIZED_BY`); `templates/note-record.md` |
+| MediaCrawler field mapping and the three limits — approximate metrics, masked author, no image dimensions (`mediacrawler-capture.md` §二) | `scripts/adapt_mediacrawler.py` (`COLLECTOR`, `METRIC_KEYS`, `author_masked`); `scripts/collect_via_mediacrawler.py` (`PLATFORM_ARG`) |
+| Prerequisite items Q1–Q8 (Q3 retired), scenario matrix, and `status` enum (`prerequisites.md` §一, §二, §四) | `scripts/_common.py` (`PREREQ_ITEMS`, `PREREQ_RETIRED`, `PREREQ_SCENARIOS`, `PREREQ_STATUS`, `PREREQ_PASS`); `scripts/workspace.py` (`prereq`, `prereq_blocking`, `status`, `gate`); `scripts/env_check.py` (`--scenario`, `checks.prerequisites`); `templates/state.json` (`prerequisites`) |
+| Candidate table columns and the no-sort rule (`mediacrawler-capture.md` §4.1) | `scripts/collect_via_mediacrawler.py` (`_search_candidates` — no `likes` field, upstream order preserved) |
 
 ## Conventions
 
@@ -126,7 +130,27 @@ python3 <repo>/skills/image-passage/scripts/workspace.py status demo
 python3 <repo>/skills/image-passage/scripts/call_image_api.py --help
 ```
 
+Prerequisite checklist (`references/prerequisites.md`). After `--scenario wechat-ref`, `gate` must report Q1/Q2 as unconfirmed — `unconfirmed` counts as a blocker, not as satisfied. A `waived` status without `--note` must exit non-zero:
+
+```bash
+python3 <repo>/skills/image-passage/scripts/workspace.py prereq demo --scenario wechat-ref
+python3 <repo>/skills/image-passage/scripts/workspace.py prereq demo --item Q1 --status confirmed
+python3 <repo>/skills/image-passage/scripts/workspace.py gate demo   # mentions Q2
+python3 <repo>/skills/image-passage/scripts/workspace.py prereq demo --item Q2 --status waived  # exits 1
+python3 <repo>/skills/image-passage/scripts/env_check.py --scenario xhs-cdp --quick --json
+```
+
+`env_check.py --scenario` is read-only and needs no network. Q1/Q2/Q6/Q7 are reported as `unknown` (`[?]`) by design — the script cannot read a link, a screenshot, a browser login, or whether the user clicked 「允许」 in Chrome's remote-debugging prompt, and must not report them as passed. Only `wechat-ref`, `xhs-cdp` and `none` are valid scenarios; `--item Q3` must fail because Q3 is retired.
+
 A project must not contain `render/` or `page.html`. `call_image_api.py --dry-run` previews a request without sending it. Do not call a real API in tests unless the user asked and configured one.
+
+Check the MediaCrawler adapter without touching the network. `adapt_mediacrawler.py` only reads a file, so feed it any MediaCrawler `*_contents_*.jsonl` and confirm the three limits survive the mapping — metrics stay `approx`, `author_masked` is `true` for `***` names, and `pages[].width` is `null`:
+
+```bash
+python3 skills/image-passage/scripts/adapt_mediacrawler.py <mediacrawler>/data/xhs/jsonl/detail_contents_<date>.jsonl --json
+```
+
+`collect_via_mediacrawler.py` launches a subprocess and needs a running Chrome with remote debugging, so do not run it in CI. Its dry failure paths are worth checking by hand: a missing `--home` exits 2, an unopened CDP port exits 3, and an upstream `falling back to standard mode` line must exit 4 rather than being reported as success.
 
 ## Commit hygiene
 

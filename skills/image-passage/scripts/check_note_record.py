@@ -41,7 +41,7 @@ def _tr():
 
 PLATFORMS = {"xiaohongshu", "wechat"}
 STATUSES = {"ok", "partial", "failed"}
-COLLECTORS = {"xhs_api", "xhs_page", "wechat_page", "wechat_shot"}
+COLLECTORS = {"xhs_api", "xhs_page", "xhs_cdp", "wechat_page", "wechat_shot"}
 PRECISIONS = {"exact", "approx", "missing", "unsupported"}
 SOURCES = {"api", "page", "shot", "user"}
 METRICS = ["likes", "collects", "comments", "shares", "reads"]
@@ -54,11 +54,13 @@ TAG_CHANNEL = re.compile(
     r"|[Uu][Ss][Ee][Rr][-\s]?[Aa]gent|UA\s*(?:获取|通道)"
     r"|xhs_page|wechat_page|cgiDataNew|__SETUP_SERVER_STATE__|__INITIAL_STATE__"
     r"|xhs-capture|wechat-capture"
+    r"|xhs_cdp|[Mm]edia[Cc]rawler|CDP\s*(?:通道|模式)|已登录\s*Chrome"
 )
 # 把页面通道数据说成「公开」是禁止的
 TAG_PUBLIC = re.compile(r"公开|public", re.I)
-# 走页面取数的 collector：这批数据来自需要客户端判断才能正常显示的页面
-PAGE_COLLECTORS = {"xhs_page", "wechat_page"}
+# 走页面取数的 collector：这批数据来自需要客户端判断才能正常显示的页面。
+# xhs_cdp 也算这一类——它复用真实登录态，绕过的同样是「未登录不能看」这道墙。
+PAGE_COLLECTORS = {"xhs_page", "xhs_cdp", "wechat_page"}
 # 页面通道的授权依据：只有 user_link 被接受
 AUTHORIZED_BY = {"user_link", "user_search", "batch_scan", "task_test"}
 
@@ -213,8 +215,18 @@ def check(path: Path) -> dict:
         err("xhs-media-overclaim", "media_count",
             "collector 是 xhs_api，接口没有 imageList，media_count 不应大于 1")
 
-    # 页面通道的落地要求：两个平台同一口径，不能只约束小红书
-    if collector in PAGE_COLLECTORS and mc.isdigit() and int(mc) > 1:
+    # 页面通道的落地要求：两个平台同一口径，不能只约束小红书。
+    #
+    # 触发条件的差别是有原因的：
+    # - `xhs_page` / `wechat_page` 只在 media_count > 1 时才需查——单图可能
+    #   只是接口给的封面，没走页面。但 `xhs_cdp` 不一样：整条记录（标题、
+    #   正文、互动数）都来自复用登录态的 CDP 会话，哪怕只有 1 张图也同样
+    #   绕过了登录墙。所以它**不设 media_count 门槛**。
+    page_channel_scope = (
+        collector == "xhs_cdp"
+        or (collector in PAGE_COLLECTORS and mc.isdigit() and int(mc) > 1)
+    )
+    if page_channel_scope:
         notes = bound.get("notes", "")
         ok_channel = bool(TAG_CHANNEL.search(notes))
         if not ok_channel:
@@ -317,6 +329,28 @@ def check(path: Path) -> dict:
         if verified not in ("false", "否"):
             err("wechat-verified", "metrics_verified",
                 "微信侧互动数未经接口校验，metrics_verified 必须为 false")
+
+    # ── xhs_cdp：互动数来自页面渲染，不得当作已校验 ──
+    # MediaCrawler 的 liked_count 返回 '1.5万' 这种字符串，不是接口原始整数。
+    # 它比 xhs_api 更容易被误当成精确值，所以单独卡一道。
+    if collector == "xhs_cdp":
+        verified = bound.get("metrics_verified", "").strip().lower()
+        if verified not in ("false", "否"):
+            err("xhs-cdp-verified", "metrics_verified",
+                "xhs_cdp 的互动数是页面渲染值（如 1.5万），不是接口原始整数，"
+                "metrics_verified 必须为 false")
+        for name, (value, prec, src) in seen.items():
+            if prec in ("missing", "unsupported"):
+                continue
+            if src == "api":
+                err("xhs-cdp-source", "互动",
+                    f"{name} 的来源标成了 api。CDP 通道取的是页面值，只能标 page")
+            # 整千数配 exact 是「约数被当精确值」的典型形态
+            if prec == "exact" and value.isdigit() and int(value) >= 1000 and int(value) % 1000 == 0:
+                warn("approx-cited-as-exact", "互动",
+                     f"{name} 记为 {value}（exact），是个整千数。"
+                     "CDP 通道上万会缩写成「1.5万」这类约数，"
+                     "确认这条原始值真是精确整数而不是换算来的")
 
     # ── reads 必须是 unsupported ──
     if "reads" in seen:

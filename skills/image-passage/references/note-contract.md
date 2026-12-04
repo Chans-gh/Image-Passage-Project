@@ -49,13 +49,25 @@
 | `url` | 字符串 | 是 | 可回访的地址 |
 | `captured_at` | 日期 | 是 | 采集日期 `YYYY-MM-DD` |
 | `capture_status` | 枚举 | 是 | `ok`（全取到）/ `partial`（部分取到）/ `failed`（取不到） |
-| `collector` | 枚举 | 是 | `xhs_api` / `xhs_page` / `wechat_page` / `wechat_shot` |
+| `collector` | 枚举 | 是 | `xhs_api` / `xhs_page` / `xhs_cdp` / `wechat_page` / `wechat_shot` |
 | `keyword` | 字符串 | 否 | 采集时用的搜索词，用于分组对照 |
 | `authorized_by` | 枚举 | 页面通道必填 | 谁要求的这次采集，见 §2.1.1；其余情况可留空 |
 
+**`collector` 五个取值的差别**：
+
+| 取值 | 平台 | 走什么 | 内页图 | 互动数精度 |
+|---|---|---|---|---|
+| `xhs_api` | 小红书 | 第三方结构化接口 | 只有封面 | 精确整数 |
+| `xhs_page` | 小红书 | 笔记页内嵌数据，换移动 UA | 全部 | 约数 |
+| `xhs_cdp` | 小红书 | 复用本机已登录 Chrome（CDP） | 全部 | 约数 |
+| `wechat_page` | 微信 | 公众号页面 | 全部 | 无（平台不下发） |
+| `wechat_shot` | 微信 | 用户截图 | 只有 1 张 | 读数，仅参考 |
+
+`xhs_page` 与 `xhs_cdp` 的**数据等价**（都是页面值、都有全部内页图），分成两档是因为**取数方式不同**：前者换 UA，后者用真实登录态。混标会让「这条到底怎么来的」查不清。选择依据见 `mediacrawler-capture.md` §一。
+
 #### 2.1.1 `authorized_by`：页面通道的授权依据
 
-页面通道（`xhs_page` / `wechat_page`）靠换 UA 过客户端判断，**必须能证明是用户点名要的这一条**，否则就是擅自抓取。这一项就是那句话的记录。
+页面通道（`xhs_page` / `xhs_cdp` / `wechat_page`）拿到的都是**需要客户端判断才正常显示**的页面数据——`xhs_page` 换 UA 过判断，`xhs_cdp` 直接复用本机登录态。两条路都绕过了「未登录不能看」这道墙，所以**都必须能证明是用户点名要的这一条**，否则就是擅自抓取。这一项就是那句话的记录。
 
 | 取值 | 含义 | 页面通道是否接受 |
 |---|---|---|
@@ -203,10 +215,10 @@
 5. 互动表五行齐全（含 `reads`），每行有合法的精度与来源
 6. `missing` / `unsupported` 的行值为空；有值的行精度不是 `missing`
 7. `platform = wechat` 时，互动 `source` 只能是 `shot` / `user`，`metrics_verified` 必须 `false`
-8. `platform = xiaohongshu` 时，`media_count > 1` 只在 `collector = xhs_page` 下成立（页面通道）；`collector = xhs_api` 却大于 1 要报错——接口确实没有 `imageList`
+8. `platform = xiaohongshu` 时，`media_count > 1` 只在 `collector = xhs_page` 或 `xhs_cdp` 下成立（页面类通道）；`collector = xhs_api` 却大于 1 要报错——接口确实没有 `imageList`
 9. `published_at` 与 `captured_at` 都填了时，前者不应晚于后者
 10. `capture_status = failed` 时，`title` / `media_count` 应为空
-11. 页面通道（`xhs_page` / `wechat_page`）且 `media_count > 1` 时：`authorized_by` 必须是 `user_link`；`notes` 必须写明来源通道；`notes` 不得把数据说成「公开」；不该有 `keyword`
+11. 页面通道（`xhs_page` / `xhs_cdp` / `wechat_page`）且 `media_count > 1` 时：`authorized_by` 必须是 `user_link`；`notes` 必须写明来源通道；`notes` 不得把数据说成「公开」；不该有 `keyword`
 12. `collector = wechat_shot` 时，`media_count` 不得大于 1——只有截图，看不到第 2 页
 
 ## 七、不做什么

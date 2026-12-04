@@ -15,7 +15,7 @@ compatibility: >-
   tesseract with chi_sim (OCR), an OpenAI-compatible
   image or transcription API configured in .env.
 metadata:
-  version: "0.7.0"
+  version: "0.8.0"
   repository: "https://github.com/chans-gh/Image-Passage-IP"
   language: "zh-CN"
 title: "图文策划与出图"
@@ -61,7 +61,7 @@ read_when:
 | 阶段 | 做什么 | 读 | 命令 |
 |---|---|---|---|
 | ⓪ 初始化 | 没有 profile 时给四个选择（直接开始 / 快速设置 / 完整设置 / 从已有内容提取）；用户直接提需求就跳过 | `onboarding.md` | `workspace.py init` |
-| ① 接收输入 | 归一化进 `inputs.md`，标用途和可信度；文档、音视频先提取。**微信图文问一句有没有爆款参照**（链接＋底部截图）。有参照的笔记按 `note-contract.md` 归一成 `note-record.md` | `inputs.md`、`xhs-capture.md`、`wechat-capture.md`、`note-contract.md` | `workspace.py new <项目名>`、`extract_input.py`、`check_wechat_ref.py`、`check_note_record.py` |
+| ① 接收输入 | 归一化进 `inputs.md`，标用途和可信度；文档、音视频先提取。**选题不默认走爆款路径**：用户说了原创／不用参照／只策划就直接推进，没说且需要选题或封面钩子时只问一次「要不要先看同类笔记」，默认推荐先出候选表并说明采集代价（`workflow.md` §四 ①之二）。**决定要看同类才核前置条件**：微信参照 Q1＋Q2，小红书内页图 Q4–Q8。有参照的笔记按 `note-contract.md` 归一成 `note-record.md` | `inputs.md`、`prerequisites.md`、`workflow.md`、`xhs-capture.md`、`mediacrawler-capture.md`、`wechat-capture.md`、`note-contract.md` | `workspace.py new <项目名>`、`workspace.py prereq`、`extract_input.py`、`collect_via_mediacrawler.py`、`check_wechat_ref.py`、`check_note_record.py` |
 | ② 有效配置 | 逐字段取值：当次 ＞ 已确认 ＞ profile ＞ 项目默认 | `workflow.md` 第二节 | — |
 | ③ 出图能力 | 判断能不能生图、能不能看图、能不能接收参考图，确定路线和质检方式 | `render-routing.md` | `env_check.py --can-generate … --can-see … --reference-support …` |
 | ④ 范围判断 | 完整套图 / 只策划 / 只文案 / 单页 / 修改 | `workflow.md` 第三节 | — |
@@ -79,9 +79,10 @@ read_when:
 
 | 用户说 | 从哪开始 | 交付 |
 |---|---|---|
-| 「帮我做一套关于……的图文」 | ⓪ → ⑩ 全流程 | 标题、正文、图片、首条评论 |
+| 「帮我做一套关于……的图文」 | ⓪ → ⑩ 全流程。**不默认看同类笔记**；需要选题或封面钩子时只问一次（`workflow.md` §四 ①之二） | 标题、正文、图片、首条评论 |
 | 「做一篇微信图文」（未提参照） | ① 先问一句有没有爆款链接＋截图，再 ② → ⑩ | 同上；给了参照则多一份 `inputs/wechat-ref.md` |
-| 「照这个爆款做」（附链接，任一平台） | ① 采集 → 归一成 `note-record.md` → `note-analysis.md` 拆骨架 → ⑥ 按骨架排页 | 同上，页数误差 ≤±1 |
+| 「照这个爆款做」（附链接，任一平台） | ① 采集 → 归一成 `note-record.md` → `note-analysis.md` 拆骨架 → ⑥ 按骨架排页（给 1 主方案＋1 备选，各标依据页与 H／C 编号） | 同上，页数误差 ≤±1 |
+| 「先看同类笔记」（未给链接） | ① 核前置条件 → `--type search` 出候选表（不排序、不带互动数）→ 用户点名 1 条 → detail | 候选表；选定后同上 |
 | 「只策划」「先别出图」 | ① → ⑥ | `plan.md`（不写 `copy.md`） |
 | 「只写标题和正文」 | ① → ⑤ → ⑥ | 标题、正文、首条评论（标为「文案版本」） |
 | 「做一张……」（单图） | F1：⑥ 策划确认后直接出图 | 标题、正文、1 张图、首条评论 |
@@ -97,8 +98,9 @@ read_when:
 
 ```
 采集层（平台各自实现，互不调用、互不 fallback）
-  xhs-capture.md      小红书：接口只有封面；页面通道有内页图，默认不启用
-  wechat-capture.md   微信：走页面＋截图，有全部内页，互动数靠读数
+  xhs-capture.md          小红书：接口只有封面；页面通道有内页图，默认不启用
+  mediacrawler-capture.md 小红书第三条：CDP 复用已登录 Chrome，内页图全、互动数约数
+  wechat-capture.md       微信：走页面＋截图，有全部内页，互动数靠读数
         │  归一化
         ▼
 契约层  note-contract.md        templates/note-record.md
@@ -121,6 +123,8 @@ read_when:
 
 **页面通道（两个平台都有）**：换 UA 能拿到内页图，代价是互动数变约数、且属规避客户端判断。规则写在 `xhs-capture.md` §二之二、§七 与 `wechat-capture.md` §3.2。**默认不启用**；真要走，记录里 `authorized_by` 必须是 `user_link`（用户点名了这一条），由 `check_note_record.py` 强制校验。
 
+**小红书第三条：MediaCrawler（`xhs_cdp`）**：走 CDP 复用本机已登录 Chrome，内页图全、互动数是页面值（`1.5万` 这类约数）。数据与 `xhs_page` 平级，选它的理由是稳定性而非精度。`--type detail` 出契约记录，`--type search` **只出候选表、不进契约**（批量搜索直接入契约等于 `batch_scan`）。规则见 `mediacrawler-capture.md`。
+
 ## 出图：两条路线，一种构成
 
 - **路线**（`render-routing.md`）：`native`（环境自带的多模态生图能力，例如 GPT 系列、混元等自带 gen 的模型）/ `api`（`.env` 配置的 OpenAI 兼容图片接口）。按**能力**判断，不按模型名。两者都不具备时是 `none`：只交付策划和文案，并说明怎样才能出图。P1 采用时锁定，中途不换。
@@ -136,7 +140,7 @@ image-passage-work/<项目名>/
 ├── inputs.md          素材清单：用途、可信度、权利
 ├── plan.md            整篇策划与逐页策划
 ├── style-lock.md      风格锁：13 项参数、描述版、精确版
-├── state.json         机器可读状态：配置、渲染、锚点、授权、每页进度
+├── state.json         机器可读状态：前置条件、配置、渲染、锚点、授权、每页进度
 ├── pages/PNN/         spec.md、prompt.md、vN.png、qa.md
 ├── final/             采用版本 P01.png … PNN.png
 └── copy.md            发布文案（第六阶段成稿，出图后同步）
@@ -150,14 +154,17 @@ image-passage-work/<项目名>/
 
 | 脚本 | 作用 |
 |---|---|
-| `env_check.py` | 环境能力检查，给出路线和质检方式建议 |
-| `workspace.py` | `init` / `new` / `page` / `adopt` / `block` / `state` / `status` / `list`（`state` 写 `state.json` 的字段并同步 `updated` 与 `log`） |
+| `env_check.py` | 环境能力检查，给出路线和质检方式建议；`--scenario wechat-ref\|xhs-cdp` 逐项报出前置条件缺哪一项（`checks.prerequisites`），登录态等查不了的标「需人工确认」 |
+| `workspace.py` | `init` / `new` / `prereq` / `page` / `adopt` / `block` / `state` / `status` / `list`（`state` 写 `state.json` 的字段并同步 `updated` 与 `log`；`prereq` 登记前置条件清单，`status` / `gate` 把未确认项报成阻塞） |
 | `extract_input.py` | `doc`（pdf、docx、pptx、xlsx、csv、html…）/ `frames` / `audio` / `transcribe` |
 | `fetch_xhs.py` | 小红书取数。默认**只解析短链**拿 noteId 与 `xsec_token`，不请求笔记页；加 `--allow-page-channel` 才取内页图（用户须点名了这条链接） |
 | `fetch_wechat.py` | 微信图文取数：标题、正文、页数、内页图、话题。不带 Cookie；互动数不在范围内（微信不下发） |
+| `collect_via_mediacrawler.py` | 调 MediaCrawler 采集。`--type detail` 出契约记录（`xhs_cdp`），`--type search` 只出候选表（标题、类型、页数、封面、链接；**不带互动数、不排序**）不进契约。需 Chrome 勾选远程调试，**连接时还要在弹框点「允许」** |
+| `adapt_mediacrawler.py` | 把 MediaCrawler 写出的 jsonl 映射成契约格式。只读文件、不发请求，可与上一行分开用 |
 | `palette.py` | 颜色名 → HEX（`resolve` / `list`） |
 | `call_image_api.py` | 调用图片 API（文生图 / 参考图编辑），适配为 3:4；`--dry-run` 预览请求 |
 | `image_tools.py` | `fit` 适配画幅 / `mask` 遮挡隐私 / `sheet` 预览拼图 / `info` |
+| `strip_watermark.py` | 处理生图工具烧在右下角的「AI生成」角标。`--mode band`（默认，底栏覆盖＋可选页码）是实拍图唯一推荐；`fill` 只适合纯色底；`texture` 仅限弱纹理。`--dry-run` 先看探测位置，`--band-top` 让同套图底栏等高。规则见 `page-generation.md` §3.1 |
 | `ocr_check.py` | OCR 核对图上文字与规格单（需要 tesseract＋chi_sim） |
 | `check_copy.py` | 发布文案检查（标题、字数档、标签、首条评论、封面文案、合规词）；`--plan` / `--spec-dir` 检查逐页图上文字；`--count` 统计字数 |
 | `check_wechat_ref.py` | 微信参照笔记记录检查（必填字段、链接与作者口径、互动数口径、页序完整性）；不抓页面、不读截图 |
@@ -195,10 +202,12 @@ manifest.json  本次追踪索引
 | `references/workflow.md` | 每个项目开始时；确认、授权、变更、交付格式 |
 | `references/onboarding.md` | 首次使用、设置或更新账号配置 |
 | `references/inputs.md` | 收到文件、图片、链接、音视频，或多种素材组合 |
+| `references/prerequisites.md` | 首次进流程、要采集或要换通道时：按场景列出要用户逐项核对的前置条件 |
 | `references/note-contract.md` | 采集完成后统一格式；任何平台的数据进来都要先过这里 |
 | `references/note-analysis.md` | 拆结构、找元素、重组新内容；不区分平台 |
 | `references/note-brief.md` | 要交给生图了：固定六节范式，只放本条数据，不含归纳 |
 | `references/xhs-capture.md` | 小红书取数：接口通道（只有封面）、页面通道（有内页图，默认不启用） |
+| `references/mediacrawler-capture.md` | 小红书第三条通道：MediaCrawler CDP，detail 出契约、search 只出候选表、回退陷阱 |
 | `references/wechat-capture.md` | 微信图文要参照爆款时：问什么、收什么、怎么校验、页序怎么写 |
 | `references/content-templates.md` | 选 D、R、I、T、F、H，安排页面角色 |
 | `references/visual-system.md` | 选 V、L、C、E；写风格锁；配色字体；素材保真 |
