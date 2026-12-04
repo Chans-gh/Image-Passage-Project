@@ -106,6 +106,15 @@ python3 skills/image-passage/scripts/call_image_api.py --dry-run --prompt "test"
 python3 skills/image-passage/scripts/image_tools.py info <any.png>
 ```
 
+Check that the shipped build carries no debug code. The contract and analysis checkers can be run with `--trace` (or `IMAGE_PASSAGE_DEBUG=1`) to dump input copies, parsed intermediates and reports under `_trace/`; that instrumentation lives between `# >>> TRACE-BEGIN` / `# <<< TRACE-END` markers and must not reach a release:
+
+```bash
+python3 skills/image-passage/scripts/strip_debug.py --verify --record <note-*.md> --analysis <note-analysis.md>
+python3 skills/image-passage/scripts/strip_debug.py --all --out skills/image-passage/dist
+```
+
+`--verify` strips a copy into a temp dir, compares stdout and exit code against the instrumented version, and fails if the stripped build still mentions `_trace`, still accepts `--trace`, or writes a `_trace/` directory. Run it before tagging; `--all` output (`dist/`) is gitignored.
+
 Smoke-test the workflow scripts in a scratch directory:
 
 ```bash

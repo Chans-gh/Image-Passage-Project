@@ -13,5 +13,9 @@ __pycache__/
 node_modules/
 .DS_Store
 
+# 开发期调试产物（scripts/_trace.py 生成，不进版本库）
+_trace/
+skills/image-passage/dist/
+
 #测试
 /test/

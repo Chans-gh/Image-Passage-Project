@@ -15,7 +15,7 @@ compatibility: >-
   tesseract with chi_sim (OCR), an OpenAI-compatible
   image or transcription API configured in .env.
 metadata:
-  version: "0.6.0"
+  version: "0.7.0"
   repository: "https://github.com/chans-gh/Image-Passage-IP"
   language: "zh-CN"
 title: "图文策划与出图"
@@ -61,11 +61,11 @@ read_when:
 | 阶段 | 做什么 | 读 | 命令 |
 |---|---|---|---|
 | ⓪ 初始化 | 没有 profile 时给四个选择（直接开始 / 快速设置 / 完整设置 / 从已有内容提取）；用户直接提需求就跳过 | `onboarding.md` | `workspace.py init` |
-| ① 接收输入 | 归一化进 `inputs.md`，标用途和可信度；文档、音视频先提取 | `inputs.md` | `workspace.py new <项目名>`、`extract_input.py` |
+| ① 接收输入 | 归一化进 `inputs.md`，标用途和可信度；文档、音视频先提取。**微信图文问一句有没有爆款参照**（链接＋底部截图）。有参照的笔记按 `note-contract.md` 归一成 `note-record.md` | `inputs.md`、`xhs-capture.md`、`wechat-capture.md`、`note-contract.md` | `workspace.py new <项目名>`、`extract_input.py`、`check_wechat_ref.py`、`check_note_record.py` |
 | ② 有效配置 | 逐字段取值：当次 ＞ 已确认 ＞ profile ＞ 项目默认 | `workflow.md` 第二节 | — |
 | ③ 出图能力 | 判断能不能生图、能不能看图、能不能接收参考图，确定路线和质检方式 | `render-routing.md` | `env_check.py --can-generate … --can-see … --reference-support …` |
 | ④ 范围判断 | 完整套图 / 只策划 / 只文案 / 单页 / 修改 | `workflow.md` 第三节 | — |
-| ⑤ 价值与核实 | 场景、问题、核心观点；R、I；核实事实；横切属性 | `content-templates.md` 第一、二节 | — |
+| ⑤ 价值与核实 | 场景、问题、核心观点；R、I；核实事实；横切属性。**有参照时先跑拆解骨架** | `content-templates.md` 第一、二节、`note-analysis.md` | — |
 | ⑥ 策划与文字 | 选 T、F、H、V、视觉母题、C；每页 L、E；写 `plan.md` 与 `copy.md`（标题、正文、标签、首条评论）。**完整套图在此等待确认** | `content-templates.md`、`visual-system.md`、`workflow.md` 第五节 | `check_copy.py` |
 | ⑦ P1 与风格锁 | 生成封面；确认后写风格锁（13 项参数、描述版、精确版） | `page-generation.md`、`visual-system.md` 第五节 | `palette.py resolve` |
 | ⑧ 逐页生成 | 规格单 → 编译 → 生成 → 质检 → 采用 / 阻塞 | `page-generation.md` 第六节 | `workspace.py page / adopt / block`、`call_image_api.py`、`check_copy.py --spec-dir` |
@@ -80,6 +80,8 @@ read_when:
 | 用户说 | 从哪开始 | 交付 |
 |---|---|---|
 | 「帮我做一套关于……的图文」 | ⓪ → ⑩ 全流程 | 标题、正文、图片、首条评论 |
+| 「做一篇微信图文」（未提参照） | ① 先问一句有没有爆款链接＋截图，再 ② → ⑩ | 同上；给了参照则多一份 `inputs/wechat-ref.md` |
+| 「照这个爆款做」（附链接，任一平台） | ① 采集 → 归一成 `note-record.md` → `note-analysis.md` 拆骨架 → ⑥ 按骨架排页 | 同上，页数误差 ≤±1 |
 | 「只策划」「先别出图」 | ① → ⑥ | `plan.md`（不写 `copy.md`） |
 | 「只写标题和正文」 | ① → ⑤ → ⑥ | 标题、正文、首条评论（标为「文案版本」） |
 | 「做一张……」（单图） | F1：⑥ 策划确认后直接出图 | 标题、正文、1 张图、首条评论 |
@@ -88,6 +90,36 @@ read_when:
 | 「看一下 P3 的提示词」 | 打开 `pages/P03/prompt.md` | — |
 | 「设置账号」「以后都用……」 | `onboarding.md` | 更新 `profile.md` |
 | 「做一个账号角色」 | `characters.md` | 角色资产包 |
+
+## 采集与分析：两层分开
+
+平台之间的差异只存在于采集层；**拆解与重组写一遍，两个平台共用**。
+
+```
+采集层（平台各自实现，互不调用、互不 fallback）
+  xhs-capture.md      小红书：接口只有封面；页面通道有内页图，默认不启用
+  wechat-capture.md   微信：走页面＋截图，有全部内页，互动数靠读数
+        │  归一化
+        ▼
+契约层  note-contract.md        templates/note-record.md
+        │  字段统一、缺失值四态、来源标注
+        ▼
+分析层  note-analysis.md        页序拆解 → 元素分析 → 骨架 → 重组
+        │  不感知平台、不发请求、不回读页面
+        ▼
+交接层  note-brief.md           templates/note-brief.md
+        │  固定六节范式，只放本条数据；不含归纳、编号、建议
+        ▼
+生成层  阶段⑤ 价值核实 → 阶段⑥ 策划与文字
+```
+
+**交接层为什么单独一层**：每篇文章的数据都不同，但承载它的表格是同一张。字段固定，内容全部来自本条。拆解报告里可以有人类可读的归纳（六问、可复用方法），**那些不进规格**——生图只需要「这页画什么、写哪几个字」。归纳混进去，生图会产出模板而不是这条内容的视觉化。
+
+**三条边界**：采集层不输出契约以外的字段，也不夹带平台判断；分析层缺字段只标缺口、不自行补抓；两个平台的采集实现互不调用，一方失败不自动换另一方。
+
+**必须承认的不对称**：小红书接口拿得到互动数、拿不到内页图（`media_count = 1`）；微信拿得到全部内页、拿不到接口互动数（互动数来自截图，`metrics_verified = false`）。契约统一的是**叫什么、怎么标**，不是「一定都有」——所以拆解深度分 A（有内页）/ B（仅封面）/ C（不可拆）三档，由 `media_count` 决定。
+
+**页面通道（两个平台都有）**：换 UA 能拿到内页图，代价是互动数变约数、且属规避客户端判断。规则写在 `xhs-capture.md` §二之二、§七 与 `wechat-capture.md` §3.2。**默认不启用**；真要走，记录里 `authorized_by` 必须是 `user_link`（用户点名了这一条），由 `check_note_record.py` 强制校验。
 
 ## 出图：两条路线，一种构成
 
@@ -121,13 +153,40 @@ image-passage-work/<项目名>/
 | `env_check.py` | 环境能力检查，给出路线和质检方式建议 |
 | `workspace.py` | `init` / `new` / `page` / `adopt` / `block` / `state` / `status` / `list`（`state` 写 `state.json` 的字段并同步 `updated` 与 `log`） |
 | `extract_input.py` | `doc`（pdf、docx、pptx、xlsx、csv、html…）/ `frames` / `audio` / `transcribe` |
+| `fetch_xhs.py` | 小红书取数。默认**只解析短链**拿 noteId 与 `xsec_token`，不请求笔记页；加 `--allow-page-channel` 才取内页图（用户须点名了这条链接） |
+| `fetch_wechat.py` | 微信图文取数：标题、正文、页数、内页图、话题。不带 Cookie；互动数不在范围内（微信不下发） |
 | `palette.py` | 颜色名 → HEX（`resolve` / `list`） |
 | `call_image_api.py` | 调用图片 API（文生图 / 参考图编辑），适配为 3:4；`--dry-run` 预览请求 |
 | `image_tools.py` | `fit` 适配画幅 / `mask` 遮挡隐私 / `sheet` 预览拼图 / `info` |
 | `ocr_check.py` | OCR 核对图上文字与规格单（需要 tesseract＋chi_sim） |
 | `check_copy.py` | 发布文案检查（标题、字数档、标签、首条评论、封面文案、合规词）；`--plan` / `--spec-dir` 检查逐页图上文字；`--count` 统计字数 |
+| `check_wechat_ref.py` | 微信参照笔记记录检查（必填字段、链接与作者口径、互动数口径、页序完整性）；不抓页面、不读截图 |
+| `check_note_record.py` | 笔记契约检查（枚举、媒体表一致性、互动精度与来源、清洗残留、平台特定规则）。页面通道记录还查 `authorized_by` 是否 `user_link`、`notes` 是否写明来源通道、有没有包装成「公开数据」、有没有搜索词；跨平台共用，不抓取 |
+| `build_brief.py` | 从契约记录与拆解报告合成图文规格骨架：自动填第一节全部、第三节页号与位置、第四节数字、第五节缺口、第六节平台约束；**第二、三（本页说什么/图上文字）、五（处理）、六（画面锚点）留 TODO**，因为必须看图或做判断 |
+| `check_note_brief.py` | 图文规格检查：六节是否齐、页数是否等于 `media_count`、每页图上文字是否逐条列出、数字是否标出处、缺口是否落到影响；并拦截混进规格的**分类编号、归纳语气、风格建议** |
+| `check_note_analysis.py` | 结构拆解检查。单条：深度与 media_count 是否矛盾、页序连续性与角色白名单、依据是否只有尺寸、是否裸引未校验互动数、**是否把 approx 当精确值引用**、**是否拿互动数判断热度**。多条（只给 `--record`）：混排已校验/未校验、按未校验数排序、跨平台数值比较。要配合契约记录一起查 |
+| `strip_debug.py` | 生成不含调试代码的发布版：`--all --out dist` 剥离所有 `# >>> TRACE-BEGIN` 块并**不复制** `_trace.py`；`--verify --record … --analysis …` 在临时目录比对剥离前后 stdout 与退出码，并确认 `--trace` 开关已消失、不再生成 `_trace/` |
 
 脚本不可用时（例如环境不能运行 Python），按 references 的规则手工完成，并在报告里说明哪些检查没有执行。
+
+### 开发期追踪
+
+`check_note_record.py` 与 `check_note_analysis.py` 支持 `--trace`（或环境变量 `IMAGE_PASSAGE_DEBUG=1`），
+把输入副本、解析中间态、逐项检查结果与最终报告写到 `_trace/<时间>-<阶段>-<pid>/`：
+
+```
+inputs/     输入原件副本 + 元信息（路径、字节数、sha256）
+steps/      按序号排列的中间态 JSON
+report.json 最终报告
+log.txt     带相对时间的行日志
+manifest.json  本次追踪索引
+```
+
+**默认关闭，关闭时不建目录、不写文件、不改 stdout**；追踪提示走 stderr，`--json` 输出始终是纯 JSON。
+密钥与形似密钥的串会被抹掉，但 `sha256` 这类校验和原样保留。
+
+发布版用 `strip_debug.py --all` 生成，剥离后不含 `_trace.py`、不含调用点、也不接受 `--trace`。
+`strip_debug.py --verify` 会比对剥离前后的 stdout 与退出码，并对同一份输入确认行为一致。
 
 ## 参考文件索引
 
@@ -136,6 +195,11 @@ image-passage-work/<项目名>/
 | `references/workflow.md` | 每个项目开始时；确认、授权、变更、交付格式 |
 | `references/onboarding.md` | 首次使用、设置或更新账号配置 |
 | `references/inputs.md` | 收到文件、图片、链接、音视频，或多种素材组合 |
+| `references/note-contract.md` | 采集完成后统一格式；任何平台的数据进来都要先过这里 |
+| `references/note-analysis.md` | 拆结构、找元素、重组新内容；不区分平台 |
+| `references/note-brief.md` | 要交给生图了：固定六节范式，只放本条数据，不含归纳 |
+| `references/xhs-capture.md` | 小红书取数：接口通道（只有封面）、页面通道（有内页图，默认不启用） |
+| `references/wechat-capture.md` | 微信图文要参照爆款时：问什么、收什么、怎么校验、页序怎么写 |
 | `references/content-templates.md` | 选 D、R、I、T、F、H，安排页面角色 |
 | `references/visual-system.md` | 选 V、L、C、E；写风格锁；配色字体；素材保真 |
 | `references/copywriting.md` | 写标题、正文、标签、首条评论；合规 |
