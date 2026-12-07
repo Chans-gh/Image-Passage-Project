@@ -6,13 +6,18 @@
 
 要对着契约记录一起查——拆解深度由 `media_count` 决定，单独看分析文件无法判断深度有没有标错。
 
-查六类：
+查七类：
+  0. 爆款判定闸门：缺「爆款判定」一节 / 结论不在白名单 / 判定为 not_viral 或
+     undecided 却输出了页序或骨架（viral-detection.md §四、§八）
   1. 深度与记录矛盾：media_count ≥ 2 却标 B / C；media_count = 1 却标 A
   2. 深度 B 时出现页序表：仅封面不该有页序
   3. 角色不在 content-templates.md 第六节的白名单
   4. 依据为空，或只有尺寸/文件名而没有「看到什么」
   5. 页序行数与 media_count 不符（深度 A）
   6. 骨架为空、重组页数与参照页数偏差超过 ±1 且没写理由
+
+闸门关闭（not_viral / undecided）时，第 2～6 类与信息价值六问不再要求——
+那些内容本应留空。判定链本身由 check_viral.py 计算，本脚本只核对结论与拆解是否自相矛盾。
 
 不读图片、不判断内容好坏、不替代人工看图。只依赖标准库。退出码：有 error 为 1。
 
@@ -57,6 +62,12 @@ ROLE_FLAT = list(ROLES) + [a for v in ROLES.values() for a in v]
 # 信息价值六问：三项是关键（拆不出即判分析价值不足），三项受数据限制可不可得
 Q_CRITICAL = {"内容结构", "核心观点", "可复用方法"}
 EV_MARKS = ("【实证】", "【推断】", "【不可得】", "实证", "推断", "不可得")
+
+# 爆款判定闸门（viral-detection.md §四）：结论不在前两个里就不许拆
+VIRAL_VERDICTS = ("viral", "not_viral", "undecided", "forced")
+VIRAL_OPEN = ("viral", "forced")          # 闸门放行
+VIRAL_CLOSED = ("not_viral", "undecided")  # 闸门关闭
+CONFIDENCE_MARKS = ("high", "medium", "low", "高", "中", "低")
 
 
 def read_sections(text: str) -> dict[str, list[str]]:
@@ -141,8 +152,33 @@ def get_boundary(record: Path) -> dict[str, str]:
     return out
 
 
-def check_provenance(analysis: Path, record: Path) -> list[dict]:
-    """单记录可信度检查：分析里若引用了互动数，必须与记录的来源口径一致。"""
+def read_viral(secs: dict[str, list[str]]) -> dict:
+    """读「爆款判定」小节。字段与 viral-detection.md §七 一致。"""
+    lines = secs.get("爆款判定")
+    if lines is None:
+        return {"missing": True, "verdict": "", "channel": "", "metrics": "",
+                "threshold": "", "confidence": "", "basis": "", "gap": "", "forced": ""}
+    kv = read_kv(lines)
+    return {
+        "missing": False,
+        "verdict": kv.get("判定结论", "").lower(),
+        "channel": kv.get("判定通道", ""),
+        "metrics": kv.get("使用指标", ""),
+        "threshold": kv.get("阈值与来源", ""),
+        "confidence": kv.get("数据可信度", "").lower(),
+        "basis": kv.get("判定依据", ""),
+        "gap": kv.get("不拆解原因", ""),
+        "forced": kv.get("强制拆解", ""),
+    }
+
+
+def check_provenance(analysis: Path, record: Path, viral_ok: bool = False) -> list[dict]:
+    """单记录可信度检查：分析里若引用了互动数，必须与记录的来源口径一致。
+
+    ``viral_ok``：已过爆款判定闸门时，引用互动数判断热度是被授权的，
+    不再报 ``heat-from-metric``——判定链本身就是规则允许的判断入口。
+    缺标注、把约数当精确值这两条始终生效。
+    """
     issues: list[dict] = []
     text = analysis.read_text(encoding="utf-8")
     metrics = read_metrics(record)
@@ -159,6 +195,30 @@ def check_provenance(analysis: Path, record: Path) -> list[dict]:
     ]
     verified_flag = bound.get("metrics_verified", "").strip().lower() in ("true", "是")
 
+    # 判热度：没有「爆款判定」一节时，任何指标都不许用来判热度——包括接口精确值。
+    # 判定链才是被授权的入口，值精确不等于判定合规。
+    if not viral_ok:
+        for name, entry in metrics.items():
+            val = entry.get("value", "")
+            if not val:
+                continue
+            pat = rf"(?:{name}|点赞|收藏|评论|分享|转发|赞)\s*[:：=]?\s*{re.escape(val)}(?!\d)"
+            hit = None
+            for m in re.finditer(pat, text):
+                ctx = text[max(0, m.start() - 120): m.end() + 120]
+                if re.search(r"爆款|热门|高于同类|碾压|排序|排名|最强|数据很好|表现优异", ctx):
+                    hit = m
+                    break
+            if hit:
+                issues.append({
+                    "level": "error", "code": "heat-from-metric",
+                    "field": "互动",
+                    "detail": (f"分析里用 {name} = {val} 判断热度，但全文没有「爆款判定」一节；"
+                               "判热度须按 viral-detection.md 的判定链走，"
+                               "先跑 check_viral.py 并把结论写进 note-analysis.md 的「爆款判定」")
+                })
+                break
+
     if not unverified and not approx:
         return issues
 
@@ -170,7 +230,7 @@ def check_provenance(analysis: Path, record: Path) -> list[dict]:
         for m in re.finditer(pat, text):
             ctx = text[max(0, m.start() - 120): m.end() + 120]
             if name in unverified and not re.search(
-                    r"未经.{0,4}校验|截图|仅参考|metrics_verified", ctx):
+                    r"未经.{0,4}校验|截图|仅参考|metrics_verified|可信度|来源", ctx):
                 issues.append({
                     "level": "error", "code": "unverified-metric-cited",
                     "field": "互动",
@@ -184,14 +244,6 @@ def check_provenance(analysis: Path, record: Path) -> list[dict]:
                     "field": "互动",
                     "detail": (f"分析里引用了 {name} = {val}，但记录标的是 approx（原始显示为约数，"
                                f"{val} 只是下限）；必须写成「约 {val}」或标「approx」，不能当精确值用")
-                })
-            # 拿互动数判断热度
-            if re.search(r"爆款|热门|高于同类|碾压|排序|排名|最强|数据很好|表现优异", ctx):
-                issues.append({
-                    "level": "error", "code": "heat-from-metric",
-                    "field": "互动",
-                    "detail": (f"分析里用 {name} = {val} 判断热度或做比较；"
-                               "本技能不判断热度（workflow.md 原则 1），互动数只记录不排序")
                 })
             break
 
@@ -358,13 +410,68 @@ def check(analysis: Path, record: Path) -> dict:
     })
     # <<< TRACE-END
 
+    # ── 0. 爆款判定闸门（viral-detection.md §四、§八）──
+    viral = read_viral(secs)
+    verdict = viral["verdict"]
+    gate_closed = verdict in VIRAL_CLOSED
+    gate_open = (not viral["missing"]) and verdict in VIRAL_OPEN
+
+    if viral["missing"]:
+        err("no-viral-verdict", "爆款判定",
+            "缺少「爆款判定」一节。拆解前必须先判爆款（references/viral-detection.md）；"
+            "跑 scripts/check_viral.py --target <记录> --md 生成后粘在最前面")
+    else:
+        if not verdict:
+            err("bad-viral-verdict", "判定结论", "判定结论为空，应为 viral / not_viral / undecided / forced")
+        elif verdict not in VIRAL_VERDICTS:
+            err("bad-viral-verdict", "判定结论",
+                f"判定结论「{verdict}」不在白名单（viral / not_viral / undecided / forced）")
+        if not viral["channel"]:
+            err("no-viral-channel", "判定通道", "未写判定通道；应写 T1～T4 中的一条")
+        if not viral["basis"]:
+            err("no-viral-basis", "判定依据",
+                "判定依据为空；须写明用了哪些指标、与什么阈值比、结果如何，结论才可复核")
+        if not viral["metrics"]:
+            warn("no-viral-metrics", "使用指标", "未写使用的指标，判定结论无法复核")
+        if not viral["confidence"]:
+            warn("no-viral-confidence", "数据可信度", "未写数据可信度（high / medium / low）")
+        elif not any(m in viral["confidence"] for m in CONFIDENCE_MARKS):
+            err("bad-viral-confidence", "数据可信度",
+                f"可信度「{viral['confidence']}」不合法，应为 high / medium / low")
+        if gate_closed and not viral["gap"]:
+            err("no-verdict-reason", "不拆解原因",
+                f"判定为 {verdict} 时必须写明不拆解的原因；写清是 U1～U6 中的哪一种")
+        if verdict == "forced" and not re.search(r"是|yes|true", viral["forced"], re.I):
+            err("forced-not-marked", "强制拆解",
+                "判定为 forced 时「强制拆解」必须写「是」，并引用户原话")
+        if verdict in VIRAL_OPEN and re.search(r"^是", viral["forced"].strip()):
+            err("verdict-forced-conflict", "强制拆解",
+                f"判定结论为 {verdict} 却标了强制拆解；两者只能择一")
+
+        if gate_closed:
+            if pages:
+                err("decomposed-without-viral", "页序",
+                    f"判定结论为 {verdict}，闸门关闭，不得输出页序；当前表里有 {len(pages)} 行")
+            skel_raw = secs.get("骨架", [])
+            if [l for l in skel_raw if re.match(r"^\s*P\d+", l)]:
+                err("decomposed-without-viral", "骨架",
+                    f"判定结论为 {verdict}，闸门关闭，不得输出骨架")
+            elif skel_raw and not any("未拆解" in l for l in skel_raw):
+                warn("no-gate-note", "骨架",
+                     f"判定为 {verdict} 时骨架应写「未拆解：判定结论为 {verdict}，原因见上」")
+
+    # >>> TRACE-BEGIN
+    _tr().step("viral-gate", {"verdict": verdict, "gate_closed": gate_closed,
+                              "fields": viral})
+    # <<< TRACE-END
+
     # ── 2. 深度 B/C 不该有页序 ──
     if depth in ("B", "C") and pages:
         err("pages-with-shallow-depth", "页序",
             f"深度 {depth} 不应输出页序，但表里有 {len(pages)} 行；B/C 的页序应留空并写理由")
 
-    # ── 3~5. 页序逐行 ──
-    if depth == "A":
+    # ── 3~5. 页序逐行（闸门关闭时不查：页序本应留空）──
+    if depth == "A" and not gate_closed:
         if not pages:
             err("no-pages", "页序", "深度 A 必须有页序表")
         elif mc is not None and len(pages) != mc:
@@ -400,15 +507,16 @@ def check(analysis: Path, record: Path) -> dict:
                     err("basis-from-filename", page,
                         f"{page} 依据靠文件名推断画面内容")
 
-    # ── 6. 骨架与页数对齐 ──
+    # ── 6. 骨架与页数对齐（闸门关闭时不查：骨架本应留空）──
     skel_lines = [l for l in secs.get("骨架", []) if re.match(r"^\s*P\d+", l)]
-    if not skel_lines:
-        if not any("```" in l for l in secs.get("骨架", [])):
-            err("no-skeleton", "骨架", "骨架为空")
+    if not gate_closed:
+        if not skel_lines:
+            if not any("```" in l for l in secs.get("骨架", [])):
+                err("no-skeleton", "骨架", "骨架为空")
 
     reorg = read_kv(secs.get("重组方案", []))
     align = strip_md(reorg.get("页数对齐", ""))
-    if align:
+    if align and not gate_closed:
         m = re.search(r"参照\s*(\d+)\s*页.*?本次\s*(\d+)\s*页", align)
         if m:
             a, b = int(m.group(1)), int(m.group(2))
@@ -420,12 +528,17 @@ def check(analysis: Path, record: Path) -> dict:
                  f"页数对齐「{align}」读不出「参照 N 页 / 本次 M 页」，无法核对偏差")
 
     # ── 7. 可信度：引用未校验互动数必须随行标注 ──
-    prov = check_provenance(analysis, record)
+    # 已过判定闸门（有合法的「爆款判定」一节）时，引用互动数判热度是被授权的
+    viral_ok = (not viral["missing"]) and verdict in VIRAL_VERDICTS
+    prov = check_provenance(analysis, record, viral_ok=viral_ok)
     issues.extend(prov)
 
     # ── 8. 信息价值六问与证据等级（note-analysis.md §七之二）──
+    # 闸门关闭时不解拆，本节本应不存在，不作要求
     q = read_value_section(secs)
-    if q["missing"]:
+    if gate_closed:
+        pass
+    elif q["missing"]:
         warn("no-value-section", "信息价值",
              "缺少「信息价值」一节。拆解不能只用「这是爆款」下结论，须逐项回答"
              "内容结构/核心观点/受众需求/情绪触发点/传播机制/可复用方法，并标证据等级")
@@ -470,6 +583,8 @@ def check(analysis: Path, record: Path) -> dict:
     return {
         "file": str(analysis),
         "record": str(record),
+        "viral": verdict,
+        "gate": "open" if gate_open else "closed",
         "depth": depth,
         "media_count": mc,
         "pages": len(pages),
@@ -555,6 +670,8 @@ def main() -> int:
         print(json.dumps(r, ensure_ascii=False, indent=2))
     else:
         print(f"文件：{r['file']}")
+        print(f"  爆款判定：{r['viral'] or '未判'}"
+              f"　闸门：{'放行' if r['gate'] == 'open' else '关闭'}")
         print(f"  深度：{r['depth'] or '—'}　记录 media_count：{r['media_count']}　页序：{r['pages']} 行")
         if not r["issues"]:
             print("  没有发现问题。")

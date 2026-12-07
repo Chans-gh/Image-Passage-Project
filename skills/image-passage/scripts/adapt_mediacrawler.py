@@ -33,7 +33,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _note import clean_xhs_desc, clean_wechat_desc, parse_count  # noqa: E402
+from _note import display_fill, clean_xhs_desc, clean_wechat_desc, parse_count  # noqa: E402
 
 # MediaCrawler 的 platform 取值 → 本项目的 platform 取值
 PLATFORM_MAP = {"xhs": "xiaohongshu", "wechat": "wechat"}
@@ -153,7 +153,7 @@ def adapt(item: dict, collector_override: str | None = None) -> dict:
         "pages": pages,
         "body": body,
         "tags": tags,
-        "metrics": metrics,
+        "metrics": display_fill(metrics),
         # 走过 CDP 通道，互动数一律不视为已校验（note-contract §2.5）
         "metrics_verified": False,
         "clean_notes": notes,
@@ -236,7 +236,9 @@ def main() -> int:
                   f"话题：{len(r['tags'])} 个")
             for k in ("likes", "collects", "comments", "shares"):
                 v = r["metrics"][k]
-                print(f"  {k:9}{v['value']}（{v['precision']}）")
+                # 缺失按 0 显示，但标明是兜底，不让人读成「真的是 0 赞」
+                tail = "未取到，按 0" if v["display_filled"] else v["precision"]
+                print(f"  {k:9}{v['display']}（{tail}）")
             print(f"  {'reads':9}unsupported（平台不公开）")
             for n in r["clean_notes"]:
                 print("提醒：" + n)

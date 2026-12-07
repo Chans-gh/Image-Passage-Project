@@ -24,7 +24,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _note import clean_xhs_desc, parse_count  # noqa: E402
+from _note import clean_xhs_desc, display_fill, parse_count  # noqa: E402
 
 # 移动 UA 是页面通道唯一的决定变量；桌面 UA 会落登录页
 MOBILE_UA = (
@@ -133,7 +133,7 @@ def parse_note(html: str) -> dict:
         ],
         "body": body,
         "tags": tags,
-        "metrics": metrics,
+        "metrics": display_fill(metrics),
         "clean_notes": notes,
         "goods": nd.get("goodsInfoList") or [],
     }
@@ -236,7 +236,9 @@ def main() -> int:
             m = data.get("metrics") or {}
             for k in ("likes", "collects", "comments", "shares"):
                 v = m.get(k) or {}
-                print(f"  {k:9}{v.get('value')}（{v.get('precision')}）")
+                # 缺失按 0 显示，但标明是兜底，不让人读成「真的是 0 赞」
+                tail = "未取到，按 0" if v.get("display_filled") else v.get("precision")
+                print(f"  {k:9}{v.get('display', 0)}（{tail}）")
         for w in data["warnings"]:
             print("提醒：" + w)
 

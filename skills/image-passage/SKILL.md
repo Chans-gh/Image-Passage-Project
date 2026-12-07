@@ -15,7 +15,7 @@ compatibility: >-
   tesseract with chi_sim (OCR), an OpenAI-compatible
   image or transcription API configured in .env.
 metadata:
-  version: "0.8.1"
+  version: "0.9.1"
   repository: "https://github.com/chans-gh/Image-Passage-IP"
   language: "zh-CN"
 title: "图文策划与出图"
@@ -61,7 +61,7 @@ read_when:
 | 阶段 | 做什么 | 读 | 命令 |
 |---|---|---|---|
 | ⓪ 初始化 | 没有 profile 时给四个选择（直接开始 / 快速设置 / 完整设置 / 从已有内容提取）；用户直接提需求就跳过 | `onboarding.md` | `workspace.py init` |
-| ① 接收输入 | 归一化进 `inputs.md`，标用途和可信度；文档、音视频先提取。**选题不默认走爆款路径**：用户说了原创／不用参照／只策划就直接推进，没说且需要选题或封面钩子时只问一次「要不要先看同类笔记」，默认推荐先出候选表并说明采集代价（`workflow.md` §四 ①之二）。**决定要看同类才核前置条件**：微信参照 Q1＋Q2，小红书内页图 Q4–Q8。有参照的笔记按 `note-contract.md` 归一成 `note-record.md` | `inputs.md`、`prerequisites.md`、`workflow.md`、`xhs-capture.md`、`mediacrawler-capture.md`、`wechat-capture.md`、`note-contract.md` | `workspace.py new <项目名>`、`workspace.py prereq`、`extract_input.py`、`collect_via_mediacrawler.py`、`check_wechat_ref.py`、`check_note_record.py` |
+| ① 接收输入 | 归一化进 `inputs.md`，标用途和可信度；文档、音视频先提取。**选题不默认走爆款路径**：用户说了原创／不用参照／只策划就直接推进，没说且需要选题或封面钩子时只问一次「要不要先看同类笔记」，默认推荐先出候选表并说明采集代价（`workflow.md` §四 ①之二）。**决定要看同类才核前置条件**：微信参照 Q1＋Q2，小红书内页图 Q4–Q8。有参照的笔记按 `note-contract.md` 归一成 `note-record.md`，再跑 `check_note_record.py`。**接着过爆款判定闸门**：`check_viral.py` 按 CES 判是不是爆款，结论为 `not_viral` / `undecided` 时不拆 | `inputs.md`、`prerequisites.md`、`workflow.md`、`xhs-capture.md`、`mediacrawler-capture.md`、`wechat-capture.md`、`note-contract.md`、`viral-detection.md` | `workspace.py new <项目名>`、`workspace.py prereq`、`extract_input.py`、`collect_via_mediacrawler.py`、`check_wechat_ref.py`、`check_note_record.py`、`check_viral.py` |
 | ② 有效配置 | 逐字段取值：当次 ＞ 已确认 ＞ profile ＞ 项目默认 | `workflow.md` 第二节 | — |
 | ③ 出图能力 | 判断能不能生图、能不能看图、能不能接收参考图，确定路线和质检方式 | `render-routing.md` | `env_check.py --can-generate … --can-see … --reference-support …` |
 | ④ 范围判断 | 完整套图 / 只策划 / 只文案 / 单页 / 修改 | `workflow.md` 第三节 | — |
@@ -169,9 +169,10 @@ image-passage-work/<项目名>/
 | `check_copy.py` | 发布文案检查（标题、字数档、标签、首条评论、封面文案、合规词）；`--plan` / `--spec-dir` 检查逐页图上文字；`--count` 统计字数 |
 | `check_wechat_ref.py` | 微信参照笔记记录检查（必填字段、链接与作者口径、互动数口径、页序完整性）；不抓页面、不读截图 |
 | `check_note_record.py` | 笔记契约检查（枚举、媒体表一致性、互动精度与来源、清洗残留、平台特定规则）。页面通道记录还查 `authorized_by` 是否 `user_link`、`notes` 是否写明来源通道、有没有包装成「公开数据」、有没有搜索词；跨平台共用，不抓取 |
+| `check_viral.py` | **爆款判定（拆解前的闸门）**。按 T1 浏览量 → T2 CES → T3 同批相对 → T4 不可判定 逐级判；`--batch` 给同批记录以启用相对判定，`--force` 走用户强制拆解，`--md` 直接生成可粘贴的「爆款判定」小节。退出码 0 表示闸门放行、1 表示关闭。CES = 赞×1＋藏×1＋评×4＋转×4，`关注×8` 因平台不下发而剔除。阈值读 `assets/viral-thresholds.json` |
 | `build_brief.py` | 从契约记录与拆解报告合成图文规格骨架：自动填第一节全部、第三节页号与位置、第四节数字、第五节缺口、第六节平台约束；**第二、三（本页说什么/图上文字）、五（处理）、六（画面锚点）留 TODO**，因为必须看图或做判断 |
 | `check_note_brief.py` | 图文规格检查：六节是否齐、页数是否等于 `media_count`、每页图上文字是否逐条列出、数字是否标出处、缺口是否落到影响；并拦截混进规格的**分类编号、归纳语气、风格建议** |
-| `check_note_analysis.py` | 结构拆解检查。单条：深度与 media_count 是否矛盾、页序连续性与角色白名单、依据是否只有尺寸、是否裸引未校验互动数、**是否把 approx 当精确值引用**、**是否拿互动数判断热度**。多条（只给 `--record`）：混排已校验/未校验、按未校验数排序、跨平台数值比较。要配合契约记录一起查 |
+| `check_note_analysis.py` | 结构拆解检查。**先查闸门**：有没有「爆款判定」一节、结论是否在白名单、判为 `not_viral`/`undecided` 却仍输出页序或骨架（`decomposed-without-viral`）。再查：深度与 media_count 是否矛盾、页序连续性与角色白名单、依据是否只有尺寸、是否裸引未校验互动数、**是否把 approx 当精确值引用**、**没有判定节却拿互动数判热度**。多条（只给 `--record`）：混排已校验/未校验、按未校验数排序、跨平台数值比较。要配合契约记录一起查 |
 | `strip_debug.py` | 生成不含调试代码的发布版：`--all --out dist` 剥离所有 `# >>> TRACE-BEGIN` 块并**不复制** `_trace.py`；`--verify --record … --analysis …` 在临时目录比对剥离前后 stdout 与退出码，并确认 `--trace` 开关已消失、不再生成 `_trace/` |
 
 脚本不可用时（例如环境不能运行 Python），按 references 的规则手工完成，并在报告里说明哪些检查没有执行。
@@ -204,7 +205,8 @@ manifest.json  本次追踪索引
 | `references/inputs.md` | 收到文件、图片、链接、音视频，或多种素材组合 |
 | `references/prerequisites.md` | 首次进流程、要采集或要换通道时：按场景列出要用户逐项核对的前置条件 |
 | `references/note-contract.md` | 采集完成后统一格式；任何平台的数据进来都要先过这里 |
-| `references/note-analysis.md` | 拆结构、找元素、重组新内容；不区分平台 |
+| `references/viral-detection.md` | **拆解前必读**：先判是不是爆款。判定链 T1～T4、CES 公式与关注项剔除、阈值与可信度、四种结论、六种不可判定情形 |
+| `references/note-analysis.md` | 过了闸门才读：拆结构、找元素、重组新内容；不区分平台 |
 | `references/note-brief.md` | 要交给生图了：固定六节范式，只放本条数据，不含归纳 |
 | `references/xhs-capture.md` | 小红书取数：接口通道（只有封面）、页面通道（有内页图，默认不启用） |
 | `references/mediacrawler-capture.md` | 小红书第三条通道：MediaCrawler CDP，detail 出契约、search 只出候选表、回退陷阱 |

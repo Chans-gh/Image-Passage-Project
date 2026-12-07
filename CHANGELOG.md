@@ -2,6 +2,78 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [0.9.1] - 2026-12-07
+
+### 新增：互动数的展示兜底（显示 0，判定仍记 missing）
+
+取不到点赞 / 收藏 / 评论 / 分享时，之前导出的 `"value": null`——终端打印是 `None（missing）`，下游拿去做数值运算会 `TypeError`。现在补了一层**只服务展示与导出**的兜底。
+
+先做了实测：5 类空值形态（四项全空、值是 `—` / `N/A`、值有精度空、互动整节缺失、`metrics_verified` 缺失）× 3 个校验脚本，15 组零崩溃。所以这次要解决的不是「算崩了」，是「`null` 传出去会崩」。
+
+导出结构变成：
+
+```json
+"likes": {"value": null, "precision": "missing", "display": 0, "display_filled": true}
+```
+
+- `display`：可直接求和、画图、排序的数字，缺失为 `0`。
+- `display_filled`：`true` 表示这个 0 是兜底来的。真 0 赞带 `false`——**两者必须能分辨**，否则等于把「没看到」写成「是零」。
+- `value` / `precision` 原样保留，判定与审计只认这一份。
+
+终端输出同步：缺失项显示 `0（未取到，按 0）`，不是光秃秃一个 `0`。
+
+### 决定：兜底不覆盖 CES 判定
+
+原始需求是「一律按 0 处理」。照做会让一条什么都没取到的笔记 `CES = 0×1 + 0×1 + 0×4 + 0×4 = 0`、四项「齐全」，`0 < 1000` 直接判 `not_viral`，闸门关闭、拒绝拆解——**把「看不到」说成「不火」**，比不判更糟。这与 `关注×8` 剔除而非置零是同一条理由。
+
+所以只兜底展示与导出，判定侧维持 `missing`（下限）。实测改动前后五个判定用例结论完全一致，空值记录仍走 U1 / U2 / U3。
+
+同步：`_note.py`（`metric_display` / `display_fill`）、`adapt_mediacrawler.py`、`fetch_xhs.py`、`note-contract.md`（新增 §三之一）、`viral-detection.md` §九（新增一行禁令）、`AGENTS.md` 镜像表。
+
+## [0.9.0] - 2026-12-07
+
+### 新增：爆款判定成为拆解的前置闸门
+
+此前分析层不判热度：「这是爆款」被明确拒绝当作结论（`note-analysis.md` §七之二）。这套规则的问题不是判断错了，而是**根本没判**——用户拿一条笔记来，流程直接开始拆，值不值得拆从来没被回答过。
+
+现在改为**先判后拆**，两个平台共用一条判定链，判据只有一个 CES：
+
+```
+CES = likes×1 + collects×1 + comments×4 + shares×4        阈值 1000
+```
+
+- **`references/viral-detection.md`（新文件）**：判定链 T1 浏览量 → T2 CES → T3 同批相对 → T4 不可判定；四种结论 `viral` / `not_viral` / `undecided` / `forced`；不可判定细分为 U1～U6；判定可信度由「数据分量」与「阈值分量」取较小者。
+- **`assets/viral-thresholds.json`（新文件）**：阈值与权重的唯一存放处。每条必须带 `basis` / `source` / `verified_on` / `confidence`，缺一项即失效；`threshold: null` 表示「尚无可用阈值」而不是 0。
+- **`scripts/check_viral.py`（新文件）**：跑判定链。`--batch` 启用同批相对判定，`--force` 走用户强制拆解，`--md` 直接生成可粘进 `note-analysis.md` 的小节。退出码 0 表示闸门放行、1 表示关闭。
+- **`templates/note-analysis.md`**：新增「爆款判定」八个固定字段，置于「输入」之前。
+- **`note-analysis.md`**：新增 §零 判定闸门——结论不是 `viral` / `forced` 时，页序、元素、骨架、重组四节全部不执行。§七之二 改为「过了闸门之后，『爆款』这个标签就没用了」，避免闸门与可迁移性判定互相替代。
+- **`check_note_analysis.py`**：新增 `no-viral-verdict` / `bad-viral-verdict` / `no-viral-channel` / `no-viral-basis` / `bad-viral-confidence` / `no-verdict-reason` / `forced-not-marked` / `verdict-forced-conflict` / `decomposed-without-viral` 九个检查码；`heat-from-metric` 的语义从「一律禁止」改为「没有判定节时禁止」——判定链成了唯一被授权的判断入口。
+- **`workflow.md`**：① 之二 改写（候选表阶段仍然不判热度，判爆款发生在挑中之后），新增 ① 之三 判定闸门。
+
+### 决定：`关注×8` 从 CES 中剔除，而不是置零
+
+用户给的原始公式含「关注×8」。两平台都不下发单篇关注/涨粉数（小红书接口无此字段，微信无单篇关注数），在契约里属于 `unsupported`（平台不提供）而非 `missing`（这次没取到）。
+
+两种处理后果完全不同：**置零**会让每一项 CES 都变成下限，永远只能确认「是爆款」、无法判定「不是」；**剔除并记明理由**则在小红书四项齐全时得到确定值，可以判 `not_viral`。选后者，并要求输出里写明「follows×8 已剔除」，不让用户以为公式算全了。
+
+### 现实限制：微信侧多为下限
+
+微信底部栏通常只有「赞 / 分享」，收藏多数不显示、留言常未开，所以微信的 CES 多数是下限——**只能确认是爆款，说不出「不是爆款」**。四项恰好齐全时才能判 `not_viral`。这一条写进了 `viral-detection.md` §2.2.1、§六，以及交付话术。
+
+附带效果：CES 给了微信一条可用的绝对量线，此前微信除「10万+」外没有任何判定依据。
+
+### 同步
+
+`SKILL.md`（阶段表 ①、脚本表、参考索引）、`README.md` / `README.en.md`（特征列表）、`AGENTS.md`（仓库地图与镜像表两行）、`wechat-capture.md`（原先「本技能不判断热度」「不承诺判断是不是爆款」两处改为指向新规则）、`note-contract.md` §七（「不用契约字段表达是不是爆款」的理由改为「判据在判定层」，规则本身不变）。
+
+**阈值出处**：`1000` 记 `author-calibrated`——权重由作者于 2026-12-07 指定，阈值锚定第三方「赞藏评 ≥ 1000 即爆文」口径（三个皮匠报告），四项权重全为 1 时 CES 等于赞藏评，两线在纯点赞构成下重合。CES 在公开资料里有多种全称与两套权重，无一引到平台官方文档，因此不称其为平台标准。
+
+### 修复：同批相对判定会把脚本打崩
+
+`t3_relative` 用 `next(...)` 在可比样本里取本条，**本条被过滤条件挡在外面时直接抛 `StopIteration`**。最现实的触发条件是本条 `metrics_verified = false`、而同批其余记录已校验——混合批次里一跑就崩。
+
+现在改为取不到就返回 `None` 并附一条提醒，判定退到 T4 报 `U5`。理由：**「比不出高低」不等于「不火」**，而崩溃会让人以为脚本坏了，反而看不出真实含义是「这一条没有可比的同批样本」。
+
 ## [0.8.1] - 2026-12-04
 
 ### 新增：多条 `--id` 的边界口径

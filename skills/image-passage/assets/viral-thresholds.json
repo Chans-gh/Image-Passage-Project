@@ -1,0 +1,75 @@
+{
+  "schema": 2,
+  "note": "爆款判定的阈值表。判据与判定链见 references/viral-detection.md，本文件只放公式、权重与出处。每条阈值必须带 basis / source / verified_on / confidence 四项，缺任一项脚本跳过该条并打印提醒——不猜、不用默认值补齐。threshold 为 null 表示「尚无可用阈值」，脚本视为不可算，不是「阈值为 0」。ces 为跨平台共用条目，平台块里同名键可覆盖。修改本文件后请同步 viral-detection.md §三。",
+  "updated": "2026-12-07",
+  "channels": {
+    "T1": "浏览量绝对值",
+    "T2": "CES 绝对量",
+    "T3": "同批相对（CES 的 P80，≥5 条且全部 metrics_verified=true）",
+    "T4": "不可判定"
+  },
+  "ces": {
+    "channel": "T2",
+    "metric": "likes*1 + collects*1 + comments*4 + shares*4",
+    "weights": {
+      "likes": 1,
+      "collects": 1,
+      "comments": 4,
+      "shares": 4
+    },
+    "excluded": {
+      "follows": {
+        "weight": 8,
+        "label": "平台不下发单篇关注数",
+        "reason": "两平台都不下发单篇关注/涨粉数（小红书接口无此字段，微信无单篇关注数），属平台不提供（unsupported）；该项在方程中不成立，故剔除而非置零，须在输出里写明"
+      }
+    },
+    "threshold": 1000,
+    "basis": "author-calibrated",
+    "confidence": "medium",
+    "source": "作者于 2026-12-07 指定采用该 CES 权重；1000 锚定第三方「赞藏评 ≥ 1000 即爆文」口径（三个皮匠报告《小红书互动率行业水平》），四项权重全为 1 时 CES 等于赞藏评，故两线在纯点赞构成下重合",
+    "source_label": "作者指定权重；阈值锚定三个皮匠报告「赞藏评 ≥ 1000」",
+    "quote": "爆文标准：赞藏评 ≥ 1000 或互动率 > 10%",
+    "verified_on": "2026-12-07",
+    "caveat": "非平台官方标准。CES 在公开资料里有多种全称与两套权重，无一份引到官方文档；本表以作者指定为准。评论与转发享 4 倍权重，因此评论/转发驱动的内容比纯点赞内容更容易过线，这是加权口径的有意结果。"
+  },
+  "xiaohongshu": {
+    "reads_display": {
+      "channel": "T1",
+      "metric": "reads",
+      "threshold": null,
+      "basis": "third-party-observed",
+      "confidence": "medium",
+      "source": "",
+      "quote": "",
+      "verified_on": "",
+      "caveat": "小红书阅读量平台不公开（接口无此字段，第三方 workReadedCount 恒 null，见 xhs-capture.md §四），因此 T1 在小红书侧恒不可算。保留定义是为了让判定链结构统一，不是遗漏。"
+    }
+  },
+  "wechat": {
+    "reads_display": {
+      "channel": "T1",
+      "metric": "reads",
+      "threshold": 100000,
+      "basis": "platform-display",
+      "confidence": "high",
+      "source": "微信底部栏自带的「10万+」刻度",
+      "quote": "平台显示的阅读量刻度，非第三方推算",
+      "verified_on": "2026-12-07",
+      "caveat": "100000 是「十万及以上」的下限，precision 必须记 approx。只有底部栏显示时才可用，多数图文不显示。"
+    }
+  },
+  "confidence_rules": {
+    "note": "判定可信度 = 数据分量与阈值分量取较小者。见 viral-detection.md §3.1。",
+    "data": {
+      "high": "source 属于 {api, page} 且参与计算的项全部 exact",
+      "medium": "含 approx",
+      "low": "source 属于 {shot, user} 或 metrics_verified = false"
+    },
+    "threshold": {
+      "high": "basis = platform-display",
+      "medium": "basis 属于 {third-party-observed, author-calibrated}",
+      "low": "无可用阈值"
+    }
+  }
+}

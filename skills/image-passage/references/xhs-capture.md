@@ -303,4 +303,4 @@ python3 <skill>/scripts/fetch_xhs.py <短链> --allow-page-channel --json
 
 **这四条对微信同口径**（`collector = wechat_page` 时同样生效）。`authorized_by` 的定义见 `note-contract.md` §2.1.1——用户给关键词是授权搜索，不是授权逐条抓页面。
 
-另：`check_note_analysis.py` 会拦「把 `approx` 当精确值引用」（`approx-cited-as-exact`）和「拿互动数判断热度」（`heat-from-metric`）——这两条是本通道最容易犯的错。
+另：`check_note_analysis.py` 会拦「把 `approx` 当精确值引用」（`approx-cited-as-exact`）；本通道的互动数是约数，CES 算出来是**下限**，够阈值可判 `viral`，不够阈值只能 `undecided`（`viral-detection.md` §2.2.1）。

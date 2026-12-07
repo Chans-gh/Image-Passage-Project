@@ -181,7 +181,9 @@ MediaCrawler 路径按 `--home` → `MEDIACRAWLER_HOME` 顺序找，找不到报
 
 **候选表只给事实：标题、类型（图文／视频）、页数、封面、链接。** 不列互动数、不排序、不给推荐指数。
 
-顺序按上游返回的原样保留。`--type search` 的产物里没有 `likes` 字段，也就无从按赞排序——这是有意的：MediaCrawler 的互动数是页面值（`1.5万` 这类约数），拿它排序就是把约数当精确值用，`check_note_analysis.py` 的 `heat-from-metric` 拦的就是这个。
+顺序按上游返回的原样保留。`--type search` 的产物里没有 `likes` 字段，也就无从按赞排序——这是有意的：MediaCrawler 的互动数是页面值（`1.5万` 这类约数），拿它排序就是把约数当精确值用，`check_note_analysis.py` 的 `rank-unverified` 与 `approx-cited-as-exact` 拦的就是这个。
+
+**候选表阶段没有可算的判据，所以不判爆款。** 判定要等挑中并走 detail 采到互动数之后，由 `check_viral.py` 按 CES 算（`viral-detection.md`）。在候选表上判热度等于用标题猜数据。
 
 **「图文优先」仍然保留，但不作为排序**：类型是事实标注，视频条目标出来即可，不因为「图文在前」就默认前面那些更好。
 

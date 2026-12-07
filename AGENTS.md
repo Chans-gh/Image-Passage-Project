@@ -17,10 +17,10 @@ Working language for users is Simplified Chinese. Work files go to `./image-pass
 | Path | What it is |
 |---|---|
 | `skills/image-passage/SKILL.md` | Skill entry: non-overridable principles, stage table ⓪–⑪, routes, scripts, reference index. Keep under 500 lines. |
-| `skills/image-passage/references/` | Rule definitions (Chinese). One topic per file; see the ownership table below. |
+| `skills/image-passage/references/` | Rule definitions (Chinese). One topic per file; see the ownership table below. Viral judgement lives in `viral-detection.md`, which gates `note-analysis.md`. |
 | `skills/image-passage/templates/` | Files copied into a project by `workspace.py` (`plan.md`, `spec.md`, `style-lock.md`, `state.json`, `copy.md`, `profile.md`, `character.md`, `inputs.md`, `prompt.md`, `qa.md`). |
 | `skills/image-passage/scripts/` | Python 3.9+ scripts. Standard library plus `requirements.txt`. |
-| `skills/image-passage/assets/` | Data used by scripts: `colors.json` (colour names → HEX), `platforms.json` (limits, `verified` flag). |
+| `skills/image-passage/assets/` | Data used by scripts: `colors.json` (colour names → HEX), `platforms.json` (limits, `verified` flag), `viral-thresholds.json` (CES weights, thresholds, threshold provenance). |
 | `skills/image-passage/agents/openai.yaml` | Codex display metadata. |
 | `agents/image-passage.md` | Expert identity and opening for WorkBuddy and as a Claude Code subagent. Defines no rules; it defers to the skill. |
 | `.claude-plugin/` | Claude Code `plugin.json` and `marketplace.json` (marketplace `image-passage-ip`, plugin `image-passage`). |
@@ -50,6 +50,9 @@ Some rules are mirrored in code or data. Change both sides together:
 | MediaCrawler field mapping and the three limits — approximate metrics, masked author, no image dimensions (`mediacrawler-capture.md` §二) | `scripts/adapt_mediacrawler.py` (`COLLECTOR`, `METRIC_KEYS`, `author_masked`); `scripts/collect_via_mediacrawler.py` (`PLATFORM_ARG`) |
 | Prerequisite items Q1–Q8 (Q3 retired), scenario matrix, and `status` enum (`prerequisites.md` §一, §二, §四) | `scripts/_common.py` (`PREREQ_ITEMS`, `PREREQ_RETIRED`, `PREREQ_SCENARIOS`, `PREREQ_STATUS`, `PREREQ_PASS`); `scripts/workspace.py` (`prereq`, `prereq_blocking`, `status`, `gate`); `scripts/env_check.py` (`--scenario`, `checks.prerequisites`); `templates/state.json` (`prerequisites`) |
 | Candidate table columns and the no-sort rule (`mediacrawler-capture.md` §4.1) | `scripts/collect_via_mediacrawler.py` (`_search_candidates` — no `likes` field, upstream order preserved) |
+| CES formula, dropped `follows` term, verdict enum, undecided kinds U1–U6, and the decomp-gate rule (`viral-detection.md` §2.2, §四, §五, §八) | `scripts/check_viral.py` (`ces_weights`, `ces_score`, `VERDICTS`, `judge`, `--force`); `assets/viral-thresholds.json` (`weights`, `excluded`, `threshold`, `basis`); `scripts/check_note_analysis.py` (`VIRAL_OPEN`, `VIRAL_CLOSED`, `read_viral`, `decomposed-without-viral`); `templates/note-analysis.md` (爆款判定 section) |
+| Threshold metadata rule — `basis` / `source` / `verified_on` / `confidence` all required, `threshold: null` means "not computable" (`viral-detection.md` §三) | `assets/viral-thresholds.json`; `scripts/check_viral.py` (`REQUIRED_THRESHOLD_FIELDS`, `usable`, `threshold_confidence`) |
+| Display fallback — missing metrics show `0` with `display_filled: true`, and must never flow back into the CES judgement (`note-contract.md` §三之一) | `scripts/_note.py` (`metric_display`, `display_fill`); `scripts/adapt_mediacrawler.py` and `scripts/fetch_xhs.py` (emit `display` / `display_filled` alongside `value` / `precision`) |
 | Multi-`--id` boundary: provenance decides, not count (`mediacrawler-capture.md` §4.2, `note-contract.md` §2.1.1) | **No code counterpart by design.** The script passes `--id` through verbatim and cannot tell user-named links from agent-assembled ones. Enforced by workflow only: never build `--id` from candidate-table URLs; one note-record per note. |
 
 ## Conventions

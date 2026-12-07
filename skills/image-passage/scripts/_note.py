@@ -47,6 +47,43 @@ def parse_count(raw: str) -> tuple[int | None, str]:
     return None, "missing"
 
 
+def metric_display(metrics: dict, key: str) -> tuple[int, bool]:
+    """展示/导出用的取值：**缺失一律按 0**，返回 `(值, 是否兜底)`。
+
+    `metrics` 是 `{指标: {value, precision, source}}`。取不到值（`None`、
+    空串、`missing` / `unsupported`）时返回 `(0, True)`，让终端表格、
+    JSON 导出、下游图表都有一个可直接参与运算的数字，不必再判 `None`。
+
+    **只用于展示与导出，绝不可参与 CES 判定。** 把缺失算成 0 会让
+    「看不到」变成「不火」：数据全缺的笔记 CES 会算成 0、四项「齐全」，
+    直接判 `not_viral` 并关掉拆解闸门。判定侧走 `check_viral.ces_score`，
+    那里把缺失记为 missing（下限）。规则见 `viral-detection.md` §九。
+
+    返回的第二项就是给下游分辨「真 0 赞」和「没取到」用的——0 赞是
+    结论，兜底的 0 不是。
+    """
+    entry = (metrics or {}).get(key) or {}
+    raw = entry.get("value")
+    if isinstance(raw, str):
+        raw, _ = parse_count(raw)
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return 0, True
+    return int(raw), False
+
+
+def display_fill(metrics: dict) -> dict[str, dict]:
+    """给每条指标补上 `display`（数值，缺失为 0）与 `display_filled`（是否兜底）。
+
+    导出 JSON 时用它，让下游不必对 `null` 做防御。原始 `value` / `precision`
+    原样保留，判定与审计仍按那一份。
+    """
+    out: dict[str, dict] = {}
+    for key, entry in (metrics or {}).items():
+        value, filled = metric_display(metrics, key)
+        out[key] = {**(entry or {}), "display": value, "display_filled": filled}
+    return out
+
+
 def clean_wechat_desc(raw: str) -> tuple[str, list[str], list[str]]:
     """清洗微信 `desc`。返回 (正文, 话题列表, 处理说明)。
 

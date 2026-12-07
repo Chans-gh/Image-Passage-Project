@@ -4,7 +4,21 @@
 输入是 note-record.md（契约格式）；规则见 references/note-analysis.md。
 角色用 content-templates.md 第六节的五个角色，元素用 H/I/E 现有编号，不新造分类。
 依据必须写看到了什么；判不出写「判不出（原因）」并留空角色。
+先过「爆款判定」这道闸门（references/viral-detection.md）：结论不是 viral / forced 时，
+页序、元素、骨架、重组方案四节全部留空，只写「未拆解：判定结论为 X」。
+本节可整段由 `python3 scripts/check_viral.py --target <记录> --md` 生成后粘贴。
 -->
+
+## 爆款判定
+
+- 判定结论:        <!-- viral / not_viral / undecided / forced -->
+- 判定通道:        <!-- T1 浏览量 / T2 CES 绝对量 / T3 同批相对 / T4 不可判定 -->
+- 使用指标:        <!-- 格式：likes = N（exact）×1，comments = N（exact）×4…；CES = 合计 -->
+- 阈值与来源:      <!-- CES ≥ 1000（author-calibrated，出处）；follows×8 已剔除（平台不下发关注数） -->
+- 数据可信度:      <!-- high / medium / low；metrics_verified = false 时为 low -->
+- 判定依据:        <!-- 写清合计值与阈值的比较、是否齐全、是否下限 -->
+- 不拆解原因:      <!-- not_viral / undecided 必填，写 U1～U6 中的哪一种 -->
+- 强制拆解:        <!-- 是 / 否；是则引用户原话 -->
 
 ## 输入
 
