@@ -18,7 +18,7 @@
 - 数据可信度:      <!-- high / medium / low；metrics_verified = false 时为 low -->
 - 判定依据:        <!-- 写清合计值与阈值的比较、是否齐全、是否下限 -->
 - 不拆解原因:      <!-- not_viral / undecided 必填，写 U1～U6 中的哪一种 -->
-- 强制拆解:        <!-- 是 / 否；是则引用户原话 -->
+- 强制拆解:        <!-- 是 / 否；是则引用户原话。判定已是 viral 时不填「是」（viral-detection.md §4.1） -->
 
 ## 输入
 

@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import argparse
+import html
 import json
 import re
 import sys
@@ -83,9 +84,42 @@ def cut_str(s: str, key: str) -> str | None:
 
 
 def title_of(s: str) -> str | None:
-    """标题写成 `window.msg_title = window.title = '…' || ''`，不是键值对。"""
-    m = re.search(r"window\.msg_title\s*=\s*window\.title\s*=\s*'((?:[^'\\]|\\.)*)'", s)
-    return m.group(1) if m else None
+    """标题有几种写法，都要认。
+
+    贴图号那种是 `window.msg_title = window.title = '…'`；公众号图文常见的是
+    `var msg_title = '…'.html(false)`，没有 window 前缀也没有 window.title 链。
+    早先只写死了第一种，结果普通图文一律取到 None（2026-12-07 实跑发现）。
+    最后退回 og:title——它的值还带 HTML 实体，要反转义。
+    """
+    for pat in (
+        r"window\.msg_title\s*=\s*window\.title\s*=\s*'((?:[^'\\]|\\.)*)'",
+        r"msg_title\s*=\s*'((?:[^'\\]|\\.)*)'",
+    ):
+        m = re.search(pat, s)
+        if m and m.group(1).strip():
+            return html.unescape(m.group(1).replace("\\x26", "&")).strip()
+    m = re.search(r'<meta\s+property="og:title"\s+content="([^"]*)"', s)
+    if m:
+        return html.unescape(m.group(1)).strip()
+    return None
+
+
+def body_from_html(s: str) -> str:
+    """从 `js_content` 这个 div 里取正文，供 `desc` 为空的普通图文使用。
+
+    贴图号把文字放在 `desc`；**普通公众号图文的 `desc` 是空字符串**，正文在 HTML 里。
+    只做去标签与压缩空行，不重排语序——清洗口径交给 clean_wechat_desc。
+    """
+    m = re.search(r'<div[^>]*id="js_content"[^>]*>(.*?)</div>\s*(?:<script|</div>)', s, re.S)
+    if not m:
+        return ""
+    frag = m.group(1)
+    frag = re.sub(r"<br\s*/?>", "\n", frag)
+    frag = re.sub(r"</p>", "\n", frag)
+    frag = re.sub(r"<[^>]+>", "", frag)
+    txt = html.unescape(frag)
+    lines = [ln.strip() for ln in txt.splitlines()]
+    return "\n".join(ln for ln in lines if ln)
 
 
 def classify_failure(final_url: str, html: str) -> tuple[str, str]:
@@ -121,6 +155,12 @@ def parse(html: str) -> dict:
     ]
     desc_raw = cut_str(s, "desc") or ""
     body, tags, notes = clean_wechat_desc(desc_raw)
+    # desc 为空说明这是普通公众号图文（不是贴图号），正文在 HTML 里；不兜底会得到 0 字，
+    # 下游拆解只能做到「不可拆」。
+    if not body.strip():
+        body = body_from_html(html)
+        if body:
+            notes = list(notes) + ["正文取自 js_content：本条 desc 为空，属普通公众号图文"]
     return {
         "platform": "wechat",
         "collector": "wechat_page",
@@ -197,6 +237,17 @@ def main() -> int:
         data["capture_status"] = "partial"  # 互动数未取，永远是 partial 起步
         if data["page_count"] >= 20:
             warnings.append("页数达到 20：前端只渲染前 20 页，可能被截断")
+        # 普通公众号图文（service_type=1）的 picture_page_info_list 装的是**文内所有图**，
+        # 包含页头 banner、页脚 logo 这类装饰图，不是「一页一张」的贴图；此时 page_count
+        # 不等于页数，下游若照它判拆解深度会高估（2026-12-07 实测：4 条里 2 条是装饰 gif）。
+        # 贴图号（service_type=8）是真正的一页一图，**不能一并警告**——早先写成
+        # 「非 0 即普通图文」，把 8 也误报了，实测同一篇 5 页贴图号被打上错误提醒。
+        if str(data.get("service_type") or "") == "1":
+            warnings.append(
+                "service_type=1：这是普通公众号图文，"
+                "picture_page_info_list 装的是文内全部图片（可能含页头/页脚装饰图），"
+                "page_count 不等于页数，不要直接当拆解深度依据"
+            )
     data["warnings"] = warnings
     if not args.raw:
         data.pop("desc_raw", None)

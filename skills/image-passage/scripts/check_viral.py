@@ -74,8 +74,18 @@ def read_boundary(text: str) -> dict[str, str]:
 
 
 def parse_num(raw: str) -> float | None:
-    """把记录里的值转成数字。兼容未归一化的 24.8K / 1.2万。"""
+    """把记录里的值转成数字。兼容未归一化的 24.8K / 1.2万 / 10万+。
+
+    `+` 是平台自己给的下限刻度（微信「阅读 10万+」）。它既可能跟在单位后面
+    （`10万+`、`1.2w+`），也可能直接跟数字（`10+`），而单位判断只看末尾——
+    不先把 `+` 剥掉，`endswith("万")` 两个分支都不命中，落到纯数字正则上必失败。
+
+    注意：剥掉 `+` 只去掉符号，**不改变「这是下限」这件事**。精度由记录里的
+    `precision` 字段负责（`10万+` 记 `approx`，`t1_reads` 会据此在结论里补
+    「该刻度是下限」），本函数只回数字，不承担精度判断。
+    """
     s = (raw or "").strip().replace(",", "").replace("，", "")
+    s = s.rstrip("+＋").strip()
     if not s:
         return None
     mult = 1.0
@@ -83,7 +93,7 @@ def parse_num(raw: str) -> float | None:
         mult, s = 1000.0, s[:-1]
     elif s.endswith(("W", "w", "万")):
         mult, s = 10000.0, s[:-1]
-    m = re.match(r"^(\d+(?:\.\d+)?)(\+)?$", s)
+    m = re.match(r"^(\d+(?:\.\d+)?)$", s)
     if not m:
         return None
     return float(m.group(1)) * mult
@@ -255,24 +265,46 @@ def t2_ces(rec: dict, th: dict, warnings: list[str]) -> dict | None:
         return None
 
     limit = float(entry["threshold"])
-    sum_kind = "complete" if not missing else "lower_bound"
+    # 求和是「确定值」还是「下限」，取决于两件事：有没有缺项，以及有没有约数。
+    #
+    # 只看缺项是不够的。`approx` 的语义是「≥ 这个数」（页面显示 24.8K 可能是 24,849），
+    # 拿四项 approx 求和得到一个数就说它「齐全」、可以判 not_viral，是错的——
+    # 真实值可能已经过线。
+    #
+    # 这条在 2026-12-07 之前不明显，因为小红书还有接口通道给精确整数；
+    # 接口停用后小红书的互动数**全是页面值**，这个口子会让每一条小红书笔记
+    # 都可能被误判成 not_viral，直接关掉拆解闸门。
+    approx_used = [k for k in have if rec["metrics"][k].get("precision") == "approx"]
+    if missing:
+        sum_kind = "lower_bound"
+    elif approx_used:
+        sum_kind = "lower_bound"
+    else:
+        sum_kind = "complete"
     conf = combine(data_confidence(rec, tuple(have)), threshold_confidence(entry))
     ex_note = excluded_note(entry)
 
     if total >= limit:
         verdict = "viral"
         kind = ""
-        reason = (f"CES {int(total)} ≥ {int(limit)}"
-                  + (f"（缺 {'/'.join(missing)}，实为下限，真实值只会更高）" if missing else "（四项齐全）"))
+        if missing:
+            tail = f"（缺 {'/'.join(missing)}，实为下限，真实值只会更高）"
+        elif approx_used:
+            tail = f"（{'/'.join(approx_used)} 为约数，实为下限，真实值只会更高）"
+        else:
+            tail = "（四项齐全且均为精确值）"
+        reason = f"CES {int(total)} ≥ {int(limit)}{tail}"
     elif sum_kind == "lower_bound":
         verdict = "undecided"
         kind = "U3"
-        reason = (f"CES {int(total)} 为下限（缺 {'/'.join(missing)}），"
+        why = (f"缺 {'/'.join(missing)}" if missing
+               else f"{'/'.join(approx_used)} 为约数")
+        reason = (f"CES {int(total)} 为下限（{why}），"
                   f"未达 {int(limit)}，但无法排除真实值达标")
     else:
         verdict = "not_viral"
         kind = ""
-        reason = f"CES {int(total)} < {int(limit)}，四项齐全，可以判定"
+        reason = f"CES {int(total)} < {int(limit)}，四项齐全且均为精确值，可以判定"
 
     threshold_txt = f"CES ≥ {int(limit)}（{entry['basis']}，{threshold_label(entry)}）"
     if ex_note:

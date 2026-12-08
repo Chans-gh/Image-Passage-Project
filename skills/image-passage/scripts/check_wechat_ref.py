@@ -60,12 +60,17 @@ def read_sections(text: str) -> dict[str, list[str]]:
 
 
 def read_kv(lines: list[str]) -> dict[str, str]:
-    """读 `- key: value` 形式的键值对。"""
+    """读 `- key: value`；去掉行尾的 HTML 注释（模板里用来写说明）。
+
+    与其余五个脚本的 read_kv 保持一致：模板习惯在值后面跟一段 `<!-- 说明 -->`，
+    不剥就会把说明当成值的一部分，后面拿 url / title 去比对时对不上，
+    报出来的错却与「多了个注释」毫无关系，很难定位。
+    """
     kv: dict[str, str] = {}
     for line in lines:
         m = re.match(r"^\s*-\s*([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(.*)$", line)
         if m:
-            kv[m.group(1)] = m.group(2).strip()
+            kv[m.group(1)] = re.sub(r"<!--.*?-->", "", m.group(2)).strip()
     return kv
 
 

@@ -15,7 +15,7 @@ compatibility: >-
   tesseract with chi_sim (OCR), an OpenAI-compatible
   image or transcription API configured in .env.
 metadata:
-  version: "0.9.1"
+  version: "0.9.2"
   repository: "https://github.com/chans-gh/Image-Passage-IP"
   language: "zh-CN"
 title: "图文策划与出图"
@@ -65,12 +65,12 @@ read_when:
 | ② 有效配置 | 逐字段取值：当次 ＞ 已确认 ＞ profile ＞ 项目默认 | `workflow.md` 第二节 | — |
 | ③ 出图能力 | 判断能不能生图、能不能看图、能不能接收参考图，确定路线和质检方式 | `render-routing.md` | `env_check.py --can-generate … --can-see … --reference-support …` |
 | ④ 范围判断 | 完整套图 / 只策划 / 只文案 / 单页 / 修改 | `workflow.md` 第三节 | — |
-| ⑤ 价值与核实 | 场景、问题、核心观点；R、I；核实事实；横切属性。**有参照时先跑拆解骨架** | `content-templates.md` 第一、二节、`note-analysis.md` | — |
-| ⑥ 策划与文字 | 选 T、F、H、V、视觉母题、C；每页 L、E；写 `plan.md` 与 `copy.md`（标题、正文、标签、首条评论）。**完整套图在此等待确认** | `content-templates.md`、`visual-system.md`、`workflow.md` 第五节 | `check_copy.py` |
+| ⑤ 价值与核实 | 场景、问题、核心观点；R、I；核实事实；横切属性。**有参照时先跑拆解骨架**，骨架跑完出 `note-brief.md` 并按六节填完（`build_brief.py` 只填能确定性推出的部分，其余留 TODO），**未填完不进 ⑥** | `content-templates.md` 第一、二节、`note-analysis.md`、`note-brief.md` | `build_brief.py`、`check_note_brief.py` |
+| ⑥ 策划与文字 | **有参照时先读 `note-brief.md`**：画面构成与画面锚点只从它来，`plan.md` 只管文案、版式关系与素材安排。选 T、F、H、V、视觉母题、C；每页 L、E；**先定一个主承诺**（`promise-chain.md`），再由它推开封面与标题：封面答三问（给谁／得到什么／凭什么信），标题分前中后三段；写 `plan.md` 与 `copy.md`（标题、正文、标签、首条评论）。**完整套图在此等待确认** | `content-templates.md`、`visual-system.md`、`copywriting.md`、**`promise-chain.md`**、`note-brief.md`、`workflow.md` 第五节 | `check_copy.py`、**`check_promise.py`**、`check_style_lock.py` |
 | ⑦ P1 与风格锁 | 生成封面；确认后写风格锁（13 项参数、描述版、精确版） | `page-generation.md`、`visual-system.md` 第五节 | `palette.py resolve` |
-| ⑧ 逐页生成 | 规格单 → 编译 → 生成 → 质检 → 采用 / 阻塞 | `page-generation.md` 第六节 | `workspace.py page / adopt / block`、`call_image_api.py`、`check_copy.py --spec-dir` |
+| ⑧ 逐页生成 | 规格单 → 编译 → 生成 → 导入 → 质检 → 采用 / 阻塞 | `page-generation.md` 第六节 | `workspace.py page / import-image / adopt / block`、`call_image_api.py`、`check_copy.py --spec-dir` |
 | ⑨ 文案复核 | 按已采用的图核对文案；无矛盾则同步 | `copywriting.md` | `check_copy.py` |
-| ⑩ 复核交付 | 发布前清单；`workspace.py gate` 总检（未看图即不可交付）；交付报告写明质检方式 | `qa-checklist.md` 第 I、J 节、`workflow.md` 第七节 | `workspace.py gate`、`status` |
+| ⑩ 复核交付 | 发布前清单；`workspace.py gate` 总检（未看图即不可交付）；交付报告写明质检方式。**交付形态：四项（标题／正文含标签／图片顺序／首条评论）在对话里给全文，只给文件路径算未交付**；用户要 Word 时再导出 `.docx`（四项＋`final/` 图），用宿主文档能力，不加脚本依赖 | `qa-checklist.md` 第 I、J 节、`workflow.md` 第七节 | `workspace.py gate`、`status` |
 | ⑪ 存为默认 | 问一次是否把本次选择存进 profile | `onboarding.md` 第四节 | — |
 
 **默认的两个确认节点**（完整套图）：确认策划与全部文字、确认 P1。F1 单图只确认策划。用户说「直接出」「不用确认」时按授权执行，并在报告里写「授权采用」。
@@ -98,8 +98,8 @@ read_when:
 
 ```
 采集层（平台各自实现，互不调用、互不 fallback）
-  xhs-capture.md          小红书：接口只有封面；页面通道有内页图，默认不启用
-  mediacrawler-capture.md 小红书第三条：CDP 复用已登录 Chrome，内页图全、互动数约数
+  xhs-capture.md          小红书：页面通道有内页图，默认不启用；接口通道已停用
+  mediacrawler-capture.md 小红书第二条：CDP 复用已登录 Chrome，内页图全、互动数约数
   wechat-capture.md       微信：走页面＋截图，有全部内页，互动数靠读数
         │  归一化
         ▼
@@ -119,11 +119,13 @@ read_when:
 
 **三条边界**：采集层不输出契约以外的字段，也不夹带平台判断；分析层缺字段只标缺口、不自行补抓；两个平台的采集实现互不调用，一方失败不自动换另一方。
 
-**必须承认的不对称**：小红书接口拿得到互动数、拿不到内页图（`media_count = 1`）；微信拿得到全部内页、拿不到接口互动数（互动数来自截图，`metrics_verified = false`）。契约统一的是**叫什么、怎么标**，不是「一定都有」——所以拆解深度分 A（有内页）/ B（仅封面）/ C（不可拆）三档，由 `media_count` 决定。
+**必须承认的不对称**：小红书拿得到全部内页、拿不到精确互动数（页面值，`metrics_verified = false`）；微信拿得到全部内页、互动数只能来自截图。契约统一的是**叫什么、怎么标**，不是「一定都有」——所以拆解深度分 A（有内页）/ B（仅封面）/ C（不可拆）三档，由 `media_count` 决定。
+
+**已停用的第三方接口通道（`xhs_api`）**：2026-12-07 起本项目不再外接接口，该通道整体移除，记录里出现即报 `collector-retired`。**连带后果是小红书侧从此没有任何精确互动数**，CES 只能是下限，「判定不是爆款」在小红书侧不可达（`viral-detection.md` §六）。要恢复这一档，需要重新引入精确数据来源，不是改个开关。
 
 **页面通道（两个平台都有）**：换 UA 能拿到内页图，代价是互动数变约数、且属规避客户端判断。规则写在 `xhs-capture.md` §二之二、§七 与 `wechat-capture.md` §3.2。**默认不启用**；真要走，记录里 `authorized_by` 必须是 `user_link`（用户点名了这一条），由 `check_note_record.py` 强制校验。
 
-**小红书第三条：MediaCrawler（`xhs_cdp`）**：走 CDP 复用本机已登录 Chrome，内页图全、互动数是页面值（`1.5万` 这类约数）。数据与 `xhs_page` 平级，选它的理由是稳定性而非精度。`--type detail` 出契约记录，`--type search` **只出候选表、不进契约**（批量搜索直接入契约等于 `batch_scan`）。规则见 `mediacrawler-capture.md`。
+**小红书第二条：MediaCrawler（`xhs_cdp`）**：走 CDP 复用本机已登录 Chrome，内页图全、互动数是页面值（`1.5万` 这类约数）。数据与 `xhs_page` 平级，选它的理由是稳定性而非精度。`--type detail` 出契约记录，`--type search` **只出候选表、不进契约**（批量搜索直接入契约等于 `batch_scan`）。规则见 `mediacrawler-capture.md`。
 
 ## 出图：两条路线，一种构成
 
@@ -155,7 +157,7 @@ image-passage-work/<项目名>/
 | 脚本 | 作用 |
 |---|---|
 | `env_check.py` | 环境能力检查，给出路线和质检方式建议；`--scenario wechat-ref\|xhs-cdp` 逐项报出前置条件缺哪一项（`checks.prerequisites`），登录态等查不了的标「需人工确认」 |
-| `workspace.py` | `init` / `new` / `prereq` / `page` / `adopt` / `block` / `state` / `status` / `list`（`state` 写 `state.json` 的字段并同步 `updated` 与 `log`；`prereq` 登记前置条件清单，`status` / `gate` 把未确认项报成阻塞） |
+| `workspace.py` | `init` / `new` / `prereq` / `render` / `page` / `import-image` / `adopt` / `block` / `state` / `status` / `list`（`state` 写 `state.json` 的字段并同步 `updated` 与 `log`；`render` 一次写全渲染路线并按能力推 `qa_mode`；`prereq` 登记前置条件清单，`status` / `gate` 把未确认项报成阻塞） |
 | `extract_input.py` | `doc`（pdf、docx、pptx、xlsx、csv、html…）/ `frames` / `audio` / `transcribe` |
 | `fetch_xhs.py` | 小红书取数。默认**只解析短链**拿 noteId 与 `xsec_token`，不请求笔记页；加 `--allow-page-channel` 才取内页图（用户须点名了这条链接） |
 | `fetch_wechat.py` | 微信图文取数：标题、正文、页数、内页图、话题。不带 Cookie；互动数不在范围内（微信不下发） |
@@ -167,6 +169,8 @@ image-passage-work/<项目名>/
 | `strip_watermark.py` | 处理生图工具烧在右下角的「AI生成」角标。`--mode band`（默认，底栏覆盖＋可选页码）是实拍图唯一推荐；`fill` 只适合纯色底；`texture` 仅限弱纹理。`--dry-run` 先看探测位置，`--band-top` 让同套图底栏等高。规则见 `page-generation.md` §3.1 |
 | `ocr_check.py` | OCR 核对图上文字与规格单（需要 tesseract＋chi_sim） |
 | `check_copy.py` | 发布文案检查（标题、字数档、标签、首条评论、封面文案、合规词）；`--plan` / `--spec-dir` 检查逐页图上文字；`--count` 统计字数 |
+| `check_promise.py` | **承诺链检查（封面与标题强制，正文只建议）**。查主承诺是否写了、封面三问与 P01 四字段是否齐、标题前中后三段是否齐且中段有实词、封面有人物时表情与情绪基调是否写了；正文只提醒（承诺词有没有呼应、首句有没有接住）。旧版模板降级为提醒，`--strict` 升 error。**通过只说明结构完整，不等于封面抓眼——那三项只能看图** |
+| `check_style_lock.py` | 风格锁检查（**出图前的前置条件，刻意不并入 `gate`**）。查描述版是否仍是模板占位句、字数是否 80～160、读不读得出底色与密度、13 项参数是否填满、第 4 与第 7 项合计是否够 4 类可视化元素、精确版 HEX 格式。**「没填」用与 `templates/style-lock.md` 逐字比对判定**，不靠猜占位符；第 13 项是通用文字规范，与模板一致算正确填写。带 `--plan` 时把「参照视觉基调」「承接与放弃」原文贴出来供人工对照，不做语义判断 |
 | `check_wechat_ref.py` | 微信参照笔记记录检查（必填字段、链接与作者口径、互动数口径、页序完整性）；不抓页面、不读截图 |
 | `check_note_record.py` | 笔记契约检查（枚举、媒体表一致性、互动精度与来源、清洗残留、平台特定规则）。页面通道记录还查 `authorized_by` 是否 `user_link`、`notes` 是否写明来源通道、有没有包装成「公开数据」、有没有搜索词；跨平台共用，不抓取 |
 | `check_viral.py` | **爆款判定（拆解前的闸门）**。按 T1 浏览量 → T2 CES → T3 同批相对 → T4 不可判定 逐级判；`--batch` 给同批记录以启用相对判定，`--force` 走用户强制拆解，`--md` 直接生成可粘贴的「爆款判定」小节。退出码 0 表示闸门放行、1 表示关闭。CES = 赞×1＋藏×1＋评×4＋转×4，`关注×8` 因平台不下发而剔除。阈值读 `assets/viral-thresholds.json` |
@@ -208,12 +212,13 @@ manifest.json  本次追踪索引
 | `references/viral-detection.md` | **拆解前必读**：先判是不是爆款。判定链 T1～T4、CES 公式与关注项剔除、阈值与可信度、四种结论、六种不可判定情形 |
 | `references/note-analysis.md` | 过了闸门才读：拆结构、找元素、重组新内容；不区分平台 |
 | `references/note-brief.md` | 要交给生图了：固定六节范式，只放本条数据，不含归纳 |
-| `references/xhs-capture.md` | 小红书取数：接口通道（只有封面）、页面通道（有内页图，默认不启用） |
-| `references/mediacrawler-capture.md` | 小红书第三条通道：MediaCrawler CDP，detail 出契约、search 只出候选表、回退陷阱 |
+| `references/xhs-capture.md` | 小红书取数：页面通道（有内页图，默认不启用）；接口通道已停用 |
+| `references/mediacrawler-capture.md` | 小红书第二条通道：MediaCrawler CDP，detail 出契约、search 只出候选表、回退陷阱 |
 | `references/wechat-capture.md` | 微信图文要参照爆款时：问什么、收什么、怎么校验、页序怎么写 |
 | `references/content-templates.md` | 选 D、R、I、T、F、H，安排页面角色 |
 | `references/visual-system.md` | 选 V、L、C、E；写风格锁；配色字体；素材保真 |
 | `references/copywriting.md` | 写标题、正文、标签、首条评论；合规 |
+| `references/promise-chain.md` | **写封面与标题前读**：一个主承诺、五处承接；封面 3 秒三问与人物表现力、标题前中后三段；哪些项脚本能查、哪些只能看图 |
 | `references/page-generation.md` | 出图前；每页的流水线；修改与失败处理 |
 | `references/render-routing.md` | 判断路线；配置 `.env`；参考图门槛 |
 | `references/prompt-recipes.md` | native / api 写提示词 |

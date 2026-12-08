@@ -4,23 +4,26 @@
 
 拆解与重组在 `note-analysis.md`，那里不区分平台。
 
-小红书有**三条通道**，能拿到的东西不一样：
+小红书原有**三条通道**，其中第三方接口通道已于 **2026-12-07 停用**（本项目不外接接口），现存**两条**：
 
 | 通道 | 走什么 | 内页图 | 互动数 | 默认 |
 |---|---|---|---|---|
-| **接口通道**（§二） | 第三方结构化接口，需 key | ❌ 只有封面 | ✅ 精确整数 | 启用 |
 | **页面通道**（§二之二） | 笔记页内嵌数据，移动 UA | ✅ 全部内页 | ⚠️ 部分为约数 | **需显式启用** |
 | **MediaCrawler**（`mediacrawler-capture.md`） | CDP 复用本机已登录 Chrome | ✅ 全部内页 | ⚠️ 页面上限值 | **需显式调用** |
 
-后两条**数据等价**（都是页面值、都有全部内页图），只差取数方式：页面通道换 UA，MediaCrawler 用真实登录态。分成 `xhs_page` 与 `xhs_cdp` 两档记录，是为了能查清「这条到底怎么来的」。
+两条通道**数据等价**（都是页面值、都有全部内页图），只差取数方式：页面通道换 UA，MediaCrawler 用真实登录态。分成 `xhs_page` 与 `xhs_cdp` 两档记录，是为了能查清「这条到底怎么来的」。
 
-**两条页面类通道都与项目原则冲突，默认不启用。** 细节见 §二之二 与 §六。
+**停用的那条通道（`xhs_api`）留下的两个后果，必须记住：**
+
+1. **小红书不再有精确互动数。** 两条现存通道拿到的都是页面渲染值，`metrics_verified` 一律 `false`，数值可能是约数。`note-contract.md` §三 的「不得据此排序」因此对小红书**全量生效**。
+2. **`not_viral` 在小红书侧不可达。** 四条互动数里只要有一项是约数或缺失，CES 就是下限，只能确认「是爆款」，说不出「不是爆款」。详见 `viral-detection.md` §六。
+
+**两条现存通道都与项目原则冲突，默认不启用。** 细节见 §二之二 与 §六。
 
 **取数前先核对前置条件**：清单按通道生效，条目与九项字段定义在 `prerequisites.md`，本文不重复。**清单的入口是「用户选了要看同类笔记」**——小红书侧不主动问爆款，选题门在 `workflow.md` §四 ①之二，那里问过一次并得到肯定答复，才走到这里。
 
 | 走哪条 | 场景值 | 要核对 |
 |---|---|---|
-| 接口通道（只要标题正文） | **不列清单** | 无。`XHS_API_KEY` 配没配，由调用报错直接反映 |
 | MediaCrawler（要内页图） | `xhs-cdp` | Q4 本机电脑、Q5 Chrome、Q6 已登录、Q7 远程调试（**勾选后连接时还要点「允许」**）、Q8 `MEDIACRAWLER_HOME` |
 | 页面通道（要内页图） | `xhs-cdp` 同口径 | 同上加 9222；**另需用户点名这一条链接** |
 
@@ -28,25 +31,28 @@
 
 ## 一、能拿到什么
 
-一条小红书笔记，结构化接口返回**固定 14 个字段**：
+一条小红书笔记，页面内嵌数据 `noteData` 给出（字段位置见 §2.2.5）：
 
-```
-accountNickname, accountUserid, coverUrl, workCollectedCount, workCommentsCount,
-workDesc, workId, workLikedCount, workPublishTime, workSharedCount, workTitle,
-workType, workUpdateTime, workUrl
-```
+| 项 | 字段 | 备注 |
+|---|---|---|
+| 标题 / 正文 | `title` / `desc` | `desc` 里的标签要清（见 §2.2.5） |
+| 发布时间 | `time` | **毫秒**，当秒算会得到 1970 年 |
+| 作者 | `user.nickName` | **大写 N**，写 `nickname` 会静默拿到 `None` |
+| 话题 | `tagList[].name` | 别从 `desc` 正则抽 |
+| 内页图 | `imageList` | 每张含 `url` / `width` / `height` |
+| 互动数 | `interactInfo.*` | 四种计数写法混在一篇里，按值判精度 |
+| 商品价 | `goodsInfoList` | 有就带 |
 
-**接口里没有 `imageList`。** 这句话很重要——`queryWorkDetail` 只有 `coverUrl`，拿不到第 2 张及以后的图。
+**两个差别必须记住**：已停用的接口通道给的是精确整数、拿不到内页图；现在这条路给的是渲染值（`24.8K` 这类约数）、拿得到全部内页。**它是唯一的取数方式，所以「精确互动数」在小红书侧已经不存在。**
 
-**页面通道有 `imageList`。** 同一篇笔记，页面内嵌数据 `noteData.imageList` 给出每张图的 `url` / `width` / `height`（§二之二）。两条通道的差集就在这一项上。
 
 ## 二、取数路径
 
 | 步 | 做什么 | 失败时 |
 |---|---|---|
-| 1 | 短链（`xhslink.cn` / `xhslink.com`）→ 读 302 的 `Location`，取 `workId` 与 `xsec_token` | 短链失效：请用户重新复制 |
-| 2 | 用 `workId` 调详情接口（第三方，需 key） | 未收录：`code 3203`，记 `capture_status = failed` |
-| 3 | 封面图 `coverUrl` 直下 | 下载失败：该行 `note = 下载失败`，不删行 |
+| 1 | 短链（`xhslink.cn` / `xhslink.com`）→ 读 302 的 `Location`，取 `noteId` 与 `xsec_token` | 短链失效：请用户重新复制 |
+| 2 | 换移动 UA 请求笔记页，从内嵌数据取字段（§二之二） | 按 §2.2.8 判失败，记 `capture_status = failed` |
+| 3 | 逐张下载 `imageList`，宽高按**实际下载**填 | 下载失败：该行 `note = 下载失败`，不删行 |
 
 **短链解析**：只读第一跳即可，不必跟到登录页。
 
@@ -54,7 +60,7 @@ workType, workUpdateTime, workUrl
 curl -s -o /dev/null -D - "https://xhslink.cn/o/<code>" | grep -i "^location:"
 ```
 
-**接口调用**：走 JSON-RPC over SSE，鉴权用请求头 `X-API-Key`，值读自本地 `.env`，**不打印、不落盘**。
+**第 2 步是现在唯一的取数路径。** 原先这里还有一条「用 `noteId` 调第三方详情接口」的路子，2026-12-07 随通道一起移除；`fetch_xhs.py` 不加 `--allow-page-channel` 时只做第 1 步，拿不到标题正文与内页图，这是有意的。
 
 ## 二之二、页面通道：能拿到全部内页图
 
@@ -82,7 +88,7 @@ curl -s -o /dev/null -D - "https://xhslink.cn/o/<code>" | grep -i "^location:"
 | 移动 UA ＋ 假 token | 未测 | 未知 |
 | 路径 `/explore/` vs `/discovery/item/` | 无差别（`/explore/` 302 过去） | ❌ 无关 |
 
-**失败全是 200**，和小红书接口通道的 3203 一样——**只看状态码必误判**。判定只认两条：字节量级（9 万级 vs 3.7 万级 vs 2.3 万级）、以及 `noteData` 是否解析得出来。
+**失败全是 200**，和接口通道当年的 `3203` 一样——**只看状态码必误判**。判定只认两条：字节量级（9 万级 vs 3.7 万级 vs 2.3 万级）、以及 `noteData` 是否解析得出来。
 
 **两种失败的性质不同**：有 token 落到登录页，是「要求登录」；无 token 落 `/404/sec_*`，是「这条不存在」。不要混为一谈。
 
@@ -101,7 +107,7 @@ curl -sSL -o xhs-note.html \
 | `window.__SETUP_SERVER_STATE__.LAUNCHER_SSR_STORE_PAGE_DATA.noteData` | **合法 JSON**（键名双引号） | ✅ 可以 |
 | `window.__INITIAL_STATE__` | 近似 JSON，但含 `jsAssetsList:undefined` | ❌ 报错，需把 `:undefined` 换成 `:null` |
 
-**优先用前者。** 它与小红书接口通道的 `work*` 字段是同一批数据，只是换了键名。
+**优先用前者。** 它是一份合法 JSON，字段与当年的 `work*` 键一一对应，只是换了键名。
 
 ### 2.2.3 字段位置
 
@@ -127,7 +133,7 @@ curl -sSL -o xhs-note.html \
 
 ### 2.2.4 互动数有三种写法
 
-这是与接口通道最大的精度差异，也是本通道最容易写错的地方：
+这是本通道最容易写错的地方，也是小红书**现在只能拿到这种值**的原因：
 
 | 原始值 | 数值 | 精度 | 处理 |
 |---|---|---|---|
@@ -168,7 +174,7 @@ curl -sSL -o xhs-note.html \
 | **实际下载** | **1080×1439** |
 | 下载要求 | 无 Cookie、无 Referer |
 
-**与接口通道的 `coverUrl` 同一个坑**：声明是原图尺寸，实际按 1080 宽等比缩放。比例一致（0.7500～0.7504），像素不同。**判断是否 3:4 请看比例，不要看像素。**
+**声明尺寸与实下不一致，是平台限宽缩放的结果**：声明是原图尺寸，实际按 1080 宽等比缩放。比例一致（0.7500～0.7504），像素不同。**判断是否 3:4 请看比例，不要看像素。**（微信侧相反：声明＝实下，见 `wechat-capture.md`。）
 
 **URL 带时效。** 路径里有 `/202612041049/` 这一段（采集当时的日期时分），推测是签名有效期。**取到就下，不要把 URL 存起来过几小时再下。** 过期时长未验证。
 
@@ -184,7 +190,7 @@ python3 <skill>/scripts/fetch_xhs.py <短链> --allow-page-channel  # 才去取�
 python3 <skill>/scripts/fetch_xhs.py <短链> --allow-page-channel --json
 ```
 
-**页面通道默认关闭，这是有意的。** 不加 `--allow-page-channel` 时，脚本只做短链解析（读 302 拿 noteId 与 `xsec_token`），不请求笔记页，因此拿不到标题、正文与内页图。想走接口通道，就用解析出的 noteId 调 `queryWorkDetail`。
+**页面通道默认关闭，这是有意的。** 不加 `--allow-page-channel` 时，脚本只做短链解析（读 302 拿 noteId 与 `xsec_token`），不请求笔记页，因此拿不到标题、正文与内页图。**接口通道停用后，不加这个参数就完全拿不到数据**——不再有「走接口拿标题正文」这条退路。
 
 启用页面通道前先确认：记录里 `authorized_by` 要能写成 `user_link`，即**用户点名了这一条链接**。用户只给了关键词不算。
 
@@ -203,61 +209,59 @@ python3 <skill>/scripts/fetch_xhs.py <短链> --allow-page-channel --json
 
 ## 三、拿不到什么
 
-下表是**接口通道**的边界。带 ⚠️ 的两项页面通道能补上，见 §二之二。
+下表是**现存两条通道的共同边界**——平台不提供，换哪条都拿不到。
 
 | 项 | 状态 | 证据 |
 |---|---|---|
-| 内页图（`imageList`） | ⚠️ **接口拿不到，页面通道有** | 14 个字段里没有；`noteData.imageList` 有 |
-| 阅读量 | **平台不公开** | 接口无此字段；第三方接口 `workReadedCount` 恒 `null` |
-| 评论内容 | **拿不到** | 只有 `workCommentsCount`（数量），没有正文 |
-| 粉丝数 | 详情接口不给 | 仅「低粉爆款榜」接口有 |
+| 阅读量 | **平台不公开** | 页面无此字段；第三方接口时代的 `workReadedCount` 也恒为 `null` |
+| 评论内容 | **拿不到** | 只有数量（`commentCount`），没有正文 |
+| 粉丝数 | 详情页不给 | 仅在榜单类接口里有，页面通道无 |
+| 精确互动数 | **拿不到**（接口通道停用后） | 页面渲染值 ≥1 万会缩写成 `24.8K` |
 
-**互动数拿到的是精确整数**（`workLikedCount: 0`、`55` 这种裸整数），不是约数——这一点与微信相反，也与**页面通道**相反（页面通道 ≥1 万会缩写成 `24.8K`）。
+**最后一条是这次停用带来的实质损失，不要轻描淡写。** 原先接口能给 `workLikedCount: 0`、`55` 这种裸整数，现在只有 `24.8K` 这类约数。后果写在 `viral-detection.md` §六：小红书侧 CES 多为下限，**只能确认是爆款，说不出「不是爆款」**。
 
 ## 四、归一化映射
 
 采集结果写进 `note-record.md`。字段对应，**按通道分列**：
 
-| 契约字段 | 接口通道 | 页面通道（§二之二） | 精度 / 来源标注 |
-|---|---|---|---|
-| `platform` | 固定 `xiaohongshu` | 同 | — |
-| `note_id` | `workId` | `noteId` | — |
-| `url` | `workUrl` | 由 noteId 拼回 | — |
-| `collector` | `xhs_api` | `xhs_page` / `xhs_cdp` | — |
-| `title` | `workTitle` | `title` | — |
-| `body` | `workDesc` | `desc` | — |
-| `tags` | 从 `workDesc` 抽 `#话题` | **`tagList[].name`**（别从 `desc` 正则抽，见 §2.2.5） | — |
-| `author` | `accountNickname` | `user.nickName`（大写 N） | — |
-| `published_at` | `workPublishTime` | `time`，**毫秒** | — |
-| `service_type` | 留空（平台无此概念） | 同 | — |
-| `media_count` | **1**（只有封面） | **`imageList` 条数** | — |
-| 媒体行 | `coverUrl`，宽高按实际下载填 | `imageList[].url`，宽高同 | — |
-| `likes` | `workLikedCount` | `likedCount` | `exact` / `approx` ＋ `api` / `page` |
-| `collects` | `workCollectedCount` | `collectedCount` | 同上 |
-| `comments` | `workCommentsCount` | `commentCount` | 同上 |
-| `shares` | `workSharedCount` | `shareCount` | 同上 |
-| `reads` | — | — | `unsupported`（平台不公开） |
-| `metrics_verified` | `true`（走过接口） | `false` | — |
+| 契约字段 | 页面数据里的写法 | 精度 / 来源标注 |
+|---|---|---|
+| `platform` | 固定 `xiaohongshu` | — |
+| `note_id` | `noteId` | — |
+| `url` | 由 noteId 拼回 | — |
+| `collector` | `xhs_page` / `xhs_cdp` | 按实际走的通道 |
+| `title` | `title` | — |
+| `body` | `desc` | — |
+| `tags` | **`tagList[].name`**（别从 `desc` 正则抽，见 §2.2.5） | — |
+| `author` | `user.nickName`（大写 N；MediaCrawler 为脱敏值） | — |
+| `published_at` | `time`，**毫秒** | — |
+| `service_type` | 留空（平台无此概念） | — |
+| `media_count` | **`imageList` 条数**（MediaCrawler 等于媒体表行数） | — |
+| 媒体行 | `imageList[].url`，宽高按实际下载填；MediaCrawler 无宽高，留空 | — |
+| `likes` | `likedCount` | `exact` / `approx` ＋ `page` |
+| `collects` | `collectedCount` | 同上 |
+| `comments` | `commentCount` | 同上 |
+| `shares` | `shareCount` | 同上 |
+| `reads` | — | `unsupported`（平台不公开） |
+| `metrics_verified` | — | 固定 `false` |
 
-**`media_count` 的规则按 `collector` 分**：
+**`media_count` 的规则**：等于 `imageList` 条数，可以大于 1。大于 1 时须在 `notes` 里写明「内页图经页面通道获取」，`check_note_record.py` 会给提示。
 
-- `xhs_api`：只能是 **1**——接口确实没有 `imageList`，写大于 1 就是编的。
-- `xhs_page`：等于 `imageList` 条数，可以大于 1。此时**图片来自页面通道**，须在 `notes` 里写明「内页图经页面通道获取」。
+**互动数一律 `metrics_verified = false`。** 那是页面渲染值，不是接口返回值；`source` 写 `page` 而不是 `api`。数值可能是约数，下游不得据此排序（`note-contract.md` §三 硬规则 3）。
 
-`check_note_record.py` 按这条分叉校验：`xhs_api` ＋ `media_count > 1` 报错，`xhs_page` ＋ `media_count > 1` 放行并给提示。
-
-**页面通道的互动数一律 `metrics_verified = false`。** 那是页面渲染值，不是接口返回值；`source` 写 `page` 而不是 `api`。数值可能是约数，下游不得据此排序（`note-contract.md` §三 硬规则 3）。
+**小红书侧不再存在 `metrics_verified = true` 的记录。** 需要精确值才能做的判断（同批相对、否定爆款）因此在小红书侧全部不可用，见 `viral-detection.md` §二。
 
 ## 五、降级
 
 | 情况 | 处理 |
 |---|---|
-| 没有 key | 只走短链解析拿 `workId`，记 `collector = xhs_page`、`capture_status = partial`，互动数全部 `missing` |
-| 没有 key，但开了页面通道 | 页面通道拿到什么算什么：`collector = xhs_page`，`metrics_verified = false`，`media_count` 照实填 |
-| 接口 `3203`（未收录） | `capture_status = failed`，不填标题、不填媒体。**页面通道可能仍有数据**——但要不要用它，见 §六 |
-| 笔记被删或受限 | 短链 302 到 `/404/sec_*`，记 `failed` 并保留原始错误码；页面通道同一结果，不必再试 |
-| 只能拿到封面 | 正常情况，不算失败；`media_count = 1` |
+| 不加 `--allow-page-channel` | 只走短链解析拿 `noteId`，记 `collector = xhs_page`、`capture_status = partial`，标题正文与互动数全部 `missing`、`media_count = 0` |
+| 开了页面通道 | 拿到什么算什么：`collector = xhs_page`，`metrics_verified = false`，`media_count` 照实填 |
+| 笔记被删或受限 | 短链 302 到 `/404/sec_*`，记 `failed` 并保留原始错误码；换 UA 同一结果，不必再试 |
+| 只能拿到封面 | 正常情况，不算失败；`media_count = 1`。但记 `notes` 说明只有封面，下游按深度 B 拆 |
 | 图片 URL 已过期 | 该行 `note = 下载失败（URL 过期）`，不删行；重取页面再下 |
+
+**降级链现在只有两级**：页面通道 → 无数据。原先的「没有 key 就走接口拿标题正文」已经不存在——**接口通道停用后，页面通道是小红书唯一的取数路径**。
 
 ## 六、不做什么
 
@@ -266,8 +270,8 @@ python3 <skill>/scripts/fetch_xhs.py <短链> --allow-page-channel --json
 | **默认启用页面通道** | 属规避访问控制；本项目不做平台抓取。§二之二 只记录「什么条件下能拿到」，**是否启用由作者决定**，实现时不得静默打开，也不得在用户没要求时自己换 UA |
 | 用 UA 换来的数据当「公开数据」展示 | 它来自需要登录才能正常显示的页面，来源要在记录里标明 |
 | 用点赞数反推阅读量 | 无依据；平台算法权重不公开 |
-| 把 `3203` 当「笔记不存在」 | 它同时表示「解析失败」和「优质库未收录」，二者不可区分 |
-| 为了一条笔记反复重试 | 3203 重试不改变结果，且每次调用都计费 |
+| 为了一条笔记反复重试 | 结果不会变，且每次都对平台多发一次请求 |
+| 为了「凑一个精确互动数」再接回第三方接口 | 接口通道 2026-12-07 已停用，这是产品决策，不是缺实现 |
 
 ## 七、页面通道的决策
 
@@ -277,13 +281,13 @@ python3 <skill>/scripts/fetch_xhs.py <短链> --allow-page-channel --json
 
 - 内页图是拆页的唯一入口。没有 `imageList`，小红书只能拆到「标题 + 正文 + 封面」，`note-analysis.md` 只能走深度 B。
 - 纯 HTTP，不改一个 header 就够，不存凭据、不碰账号，工程成本极低。
-- 接口返 `3203` 的笔记（含新发布、未收录），页面通道照样拿得到，而且是**同一篇的完整数据**。
+- **接口通道停用后，它是小红书唯一能拿到完整数据的路。** 不走它，小红书参照笔记只能拆到封面。
 
 **反对启用**
 
 - 它绕过的是登录墙。原文是「未登录不能看」，换 UA 之后能看——性质上属规避访问控制，不因「不改 Cookie」而变轻。
 - 不符合本项目「不做平台抓取」原则。这条原则的另外两个理由（职责越界、不可移植）已经弱化，**「合规风险」没弱化**。
-- 一旦启用，`metrics_verified = false` 的笔记会变多，下游「以爆款为主再生成」的分量要重新算。
+- 互动数只能是页面值（`metrics_verified = false`），下游「以爆款为主再生成」的分量要按 ±10% 的量级打折看。
 
 **如果决定启用**，落地要求：
 

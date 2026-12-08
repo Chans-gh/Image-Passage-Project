@@ -19,3 +19,11 @@ skills/image-passage/dist/
 
 #测试
 /test/
+
+# 本机测试环境（pytest 装不进 site-packages 时临时放在工作区）
+.pytest-deps/
+.pytest-wheels/
+.pyc-cache/
+
+# Windows 文件权限修复的备份与恢复记录
+.acl-recovery/

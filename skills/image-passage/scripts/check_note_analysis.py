@@ -444,7 +444,9 @@ def check(analysis: Path, record: Path) -> dict:
         if verdict == "forced" and not re.search(r"是|yes|true", viral["forced"], re.I):
             err("forced-not-marked", "强制拆解",
                 "判定为 forced 时「强制拆解」必须写「是」，并引用户原话")
-        if verdict in VIRAL_OPEN and re.search(r"^是", viral["forced"].strip()):
+        # 判为 viral 却标「强制拆解」才是矛盾——那等于把算得出的依据说成用户特批。
+        # 只查 viral：forced 本身就必须标「是」（上一条检查要求），不能一并拦。
+        if verdict == "viral" and re.search(r"^是", viral["forced"].strip()):
             err("verdict-forced-conflict", "强制拆解",
                 f"判定结论为 {verdict} 却标了强制拆解；两者只能择一")
 

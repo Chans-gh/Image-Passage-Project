@@ -1,6 +1,6 @@
 # Image Passage：图文策划与出图
 
-[English](README.en.md) · MIT License · v0.9.1
+[English](README.en.md) · MIT License · v0.9.2
 
 面向**小红书**和**微信贴图号**的 3:4 图文笔记：把一句话、一段经历或一堆素材，做成一套可以直接发布的图文。
 
@@ -25,10 +25,10 @@
 - **风格锁**：P1 确认后锁定 13 项视觉参数；颜色用名字描述，脚本推导 HEX。
 - **可选的账号配置**：首次使用可直接开始，也可快速设置、完整设置，或从过往笔记截图提取风格；每次结束问一次是否存为默认。
 - **多种输入**：文字、截图、照片、文档（pdf/docx/pptx/xlsx/csv/html）、链接、音频、视频（可选转写接口＋ffmpeg 抽帧）。
-- **三种采集通道**（详见 `references/note-contract.md` 与各采集文件）：
-  - 小红书接口通道：互动数精确，只有封面
+- **四种采集通道**（详见 `references/note-contract.md` 与各采集文件）：
   - 小红书页面通道 / MediaCrawler CDP 通道：全部内页图，互动数是约数
-  - 微信页面通道：全部内页图，无互动数（平台不下发）
+  - 微信页面通道 / 截图通道：全部内页图，无互动数（平台不下发）
+  - **不接第三方接口**：原小红书接口通道已于 2026-12-07 移除。代价是小红书侧没有精确互动数，只能确认「是爆款」，说不出「不是爆款」。
 - **选题不默认走爆款路径**：用户说原创／不用参照／只策划就直接推进；没说且需要选题时只问一次「要不要先看同类笔记」，推荐先出候选表（只列标题、页数、封面，不排序、不判断热度），由用户挑一条再拆。候选表本身不是数据源，挑中的那条才进入采集。
 - **爆款判定先于拆解（闸门）**：参照笔记采集完先判是不是爆款，判不出来或不是就不拆。判据是 CES＝赞×1＋藏×1＋评×4＋转×4（阈值 1000）；`关注×8` 因两平台都不下发单篇关注数而剔除。优先看浏览量（微信「10万+」可用），拿不到再用 CES，同批够 5 条时还可比同批相对高低。结论分 `viral`／`not_viral`／`undecided`／`forced` 四种，附判定通道、使用指标、阈值出处与可信度。**微信侧多为下限，只能确认是爆款，说不出「不是爆款」。**
 - **前置条件按场景核对**：要看同类笔记才列清单——微信参照要链接＋底部互动栏截图，小红书要内页图要电脑＋Chrome＋已登录＋远程调试＋`MEDIACRAWLER_HOME`，五项逐项确认后才取数。原创、无参照、只策划不列清单。
@@ -99,7 +99,6 @@ python3 skills/image-passage/scripts/env_check.py
 |---|---|
 | `RENDER_MODE` | `auto`（默认）/ `native` / `api` |
 | `IMAGE_API_BASE_URL`、`IMAGE_API_KEY`、`IMAGE_API_MODEL` | OpenAI 兼容图片接口（`/images/generations`、`/images/edits`） |
-| `XHS_API_KEY` | 小红书接口通道的第三方 key（只取标题正文时用，脚本只打印位数） |
 | `MEDIACRAWLER_HOME` | MediaCrawler 目录（小红书 CDP 通道取内页图；留空则该通道不可用，不影响出图） |
 | `IMAGE_API_SIZE`、`IMAGE_API_REFERENCE_MODE`、`IMAGE_API_QUALITY` | 尺寸、参考图传递方式、质量参数 |
 | `TRANSCRIBE_API_*` | OpenAI 兼容转写接口（`/audio/transcriptions`） |

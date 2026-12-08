@@ -36,6 +36,15 @@ python3 scripts/env_check.py --can-generate yes|no --can-see yes|no --reference-
 python3 scripts/env_check.py --can-generate no --can-see yes --json   # 机器可读
 ```
 
+把结论写成项目状态，用 `render` 子命令（不要逐字段手写，见下）：
+
+```bash
+python3 scripts/workspace.py render <项目名> --mode native --generate yes --see yes \
+    --reference-support yes --tool WorkBuddy-ImageGen
+```
+
+`qa_mode` 由脚本从 `mode` + `--see` 推，**不接受手填**：`mode=none` → `unchecked`；能看图 → `visual`；`--see` 为 `no` 或 `unknown` → `script+ocr`。`--see` 不填按不能看图处理。已锁定时改动需 `--force`，`--mode native` 配 `--generate no` 直接报错。
+
 输出：
 
 | 字段 | 含义 |
@@ -47,7 +56,7 @@ python3 scripts/env_check.py --can-generate no --can-see yes --json   # 机器�
 | `env` | `.env` 路径和配置情况（KEY 只显示是否配置，不显示内容） |
 | `notes` | 需要提醒用户的事项 |
 
-把结论写进 `state.json` 的 `render`：`mode`、`capabilities`、`reference_support`、`qa_mode`、`tool`、`model`、`size`、`quality`、`seed`。
+把结论写进 `state.json` 的 `render`：`mode`、`capabilities`、`reference_support`、`qa_mode`、`tool`、`model`、`size`、`quality`、`seed`。用 `workspace.py render` 一次写全，它同时校验组合是否自相矛盾。
 
 ### 质检方式与交付
 
@@ -114,18 +123,42 @@ python3 scripts/env_check.py --can-generate no --can-see yes --json   # 机器�
 |---|---|---|---|---|
 | Codex | 有（内置生图技能，例如 `$imagegen`） | 能 | native，① | 参考图传入方式、输出路径、3:4 尺寸支持：待实测 |
 | Claude Code | 通常没有 | 能 | 配置了图片 API 时 `api`；否则 `none` | 没有生图能力就不出图，只交付策划和文案 |
-| WorkBuddy | 有（混元等，待实测） | 视模型而定 | native | 能否接收参考图：待实测 |
+| WorkBuddy | 有（混元等） | 视模型而定 | native | **能接收参考图**。已知行为见 §5.1 |
 | 纯文本模型（例如部分开源文本模型） | 没有 | 不能 | `none` | 只交付策划和文案；报告里写「未经视觉检查」 |
 
-### 待实测
+### 5.1 参考图是整图变换，不是「只取风格」
 
-| # | 事项 |
-|---|---|
-| 1 | Codex 生图：调用方式、参考图、局部编辑、3:4 尺寸、输出文件位置 |
-| 2 | WorkBuddy 生图：同上 |
-| 3 | 各生图模型的中文上图实际情况（只作提示词与重试策略的参考，不写进规则成为限制） |
-| 4 | 提示词语言：中文 / 中英双语 |
-| 5 | 参考图「原样嵌入」的实际保真度：截图文字与数字被改动的频率 |
-| 6 | 局部编辑（inpainting）修单个错字的成功率 |
+**这条与具体环境无关，是图片模型的通行行为，所以写进规则而不是待实测项。**
+
+把 P1 当参考图传给生图工具，它看到的是一整幅画面，默认会照着做整图变换。
+`call_image_api.py --ref` 的说明写的就是「本页需要**原样保真**的素材（模型应原样嵌入、不重绘）」
+——对素材来说这是对的，对风格锚点来说恰恰是错的。**同一个参数承担两种语义，模型只能靠
+提示词第 9 层区分。**
+
+实测记录（2026-12-04，贴图号项目，WorkBuddy native 路线）：P02 用 `final/P01.png` 当参考图，
+封面的主视觉被整图变换抄进正文卡片，**整版作废、重做一页**。
+
+对策落在两处，都不依赖具体模型：
+
+- **提示词**：`prompt-recipes.md` §6.1 规定每张参考图都写「提取什么、不提取什么」，
+  后者逐项点名（文字、插画或照片、构图）。只写「参考风格」不够。
+- **质检**：`qa-checklist.md` H 节加了「没有漏进参考图的内容」一项，
+  反向检查画面上有没有参考图的原文、插画或照片。
+
+### 5.2 还剩下的待实测
+
+| # | 事项 | 状态 |
+|---|---|---|
+| 1 | Codex 生图：调用方式、参考图、局部编辑、3:4 尺寸、输出文件位置 | 待实测 |
+| 2 | 各生图模型的中文上图实际情况 | 待实测（只作提示词与重试策略的参考，不写进规则成为限制） |
+| 3 | 提示词语言：中文 / 中英双语 | 待实测 |
+| 4 | 参考图「原样嵌入」对**素材**的保真度：截图文字与数字被改动的频率 | 待实测 |
+| 5 | 局部编辑（inpainting）修单个错字的成功率 | 待实测 |
+
+**已结案、不再挂在待实测里的两项**：
+
+- ~~WorkBuddy 生图：同上~~ → 已确认能接收参考图，行为与对策见 §5.1。
+  「提示词语言」「中文上图实际情况」仍然不知道，不能因为结了这一项就当它们也有结论。
+- ~~参考图会不会把上一页内容带进来~~ → 会，且已给出两处对策（§5.1）。
 
 实测结论请写回本节，并在 `CHANGELOG.md` 记录。

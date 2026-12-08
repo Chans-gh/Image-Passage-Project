@@ -56,15 +56,15 @@ python3 scripts/check_note_record.py inputs/note-xxx.md
 
 ## 一、为什么要单独一档
 
-三条通道拿到的数据并排看：
+两条通道拿到的数据并排看（第三方接口通道 `xhs_api` 已于 2026-12-07 停用，不再列入）：
 
-| | `xhs_api` | `xhs_page` | `xhs_cdp` |
-|---|---|---|---|
-| 内页图 | ❌ 只封面 | ✅ 全部 | ✅ 全部 |
-| 互动数精度 | ✅ 精确整数 | ⚠️ 约数 | ⚠️ 约数（`1.5万`） |
-| 前置成本 | 第三方 key | 换 UA | 开 Chrome + 勾远程调试 + **连接时点「允许」** |
-| `metrics_verified` | `true` | `false` | `false` |
-| 是否绕过登录墙 | 否 | 是 | 是 |
+| | `xhs_page` | `xhs_cdp` |
+|---|---|---|
+| 内页图 | ✅ 全部 | ✅ 全部 |
+| 互动数精度 | ⚠️ 约数（`24.8K`） | ⚠️ 约数（`1.5万`） |
+| 前置成本 | 换 UA | 开 Chrome + 勾远程调试 + **连接时点「允许」** |
+| `metrics_verified` | `false` | `false` |
+| 是否绕过登录墙 | 是 | 是 |
 
 **数据上 `xhs_cdp` 与 `xhs_page` 平级，没有精度优势。** 选它的唯一理由是**稳定性**：URL 签名、`xsec_token` 时效、反爬判断都由 MediaCrawler 处理，不用自己跟。
 
@@ -234,7 +234,7 @@ MediaCrawler 路径按 `--home` → `MEDIACRAWLER_HOME` 顺序找，找不到报
 | `2` | 找不到 MediaCrawler | `MEDIACRAWLER_HOME` 下没有 `main.py` | 用 `--home` 指路，或改正 `.env` |
 | `2` | 没有 `.venv` | 没跑过 `uv sync` | 在该目录跑一次 `uv sync` |
 | `2` | 缺 `--id` 或 `--keywords` | 参数不全 | 补参数 |
-| `2` | 微信 + `--type search` | 微信没有公开搜索接口 | 改 `--type detail --id <文章链接>` |
+| `2` | 微信 + `--type search` | 微信没有公开搜索入口 | 改 `--type detail --id <文章链接>` |
 | `3` | CDP 端口没监听 | `127.0.0.1:9222` 不通 | 见 §5.2 第 1 条 |
 | `4` | CDP 回退 | 连上了又掉，回退到无登录态的新实例 | 见 §5.2，多半是没点「允许」 |
 

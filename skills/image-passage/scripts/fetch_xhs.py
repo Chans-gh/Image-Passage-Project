@@ -174,7 +174,7 @@ def main() -> int:
         data["page_channel"] = "disabled"
         data["warnings"].append(
             "页面通道未启用：只解析到 noteId 与 token，未请求笔记页，"
-            "因此没有标题、正文与内页图。走接口通道请用本 noteId 调 queryWorkDetail"
+            "因此没有标题、正文与内页图。要拿全量数据请加 --allow-page-channel（须用户点名这条链接）"
         )
         if not token:
             data["warnings"].append("无 xsec_token：即使启用页面通道也会落 /404/sec_*")

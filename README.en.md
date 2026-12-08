@@ -1,6 +1,6 @@
 # Image Passage
 
-[中文](README.md) · MIT License · v0.9.1
+[中文](README.md) · MIT License · v0.9.2
 
 Image Passage plans and produces 3:4 image-plus-text carousel posts for **Xiaohongshu (小红书)** and **WeChat 贴图号**. It turns a sentence, an experience or a pile of material into a full set of post images plus a title, body and tags, ready to publish.
 
@@ -99,7 +99,6 @@ You only need `.env` for the `api` route and for audio or video transcription. C
 |---|---|
 | `RENDER_MODE` | `auto` (default) / `native` / `api` |
 | `IMAGE_API_BASE_URL`, `IMAGE_API_KEY`, `IMAGE_API_MODEL` | OpenAI-compatible image API (`/images/generations`, `/images/edits`) |
-| `XHS_API_KEY` | Third-party key for the Xiaohongshu API channel (title and body only; scripts print the length, never the value) |
 | `IMAGE_API_SIZE`, `IMAGE_API_REFERENCE_MODE`, `IMAGE_API_QUALITY` | Size, how reference images are passed, quality parameter |
 | `TRANSCRIBE_API_*` | OpenAI-compatible transcription API (`/audio/transcriptions`) |
 | `IMAGE_PASSAGE_WORKDIR` | Workspace directory |

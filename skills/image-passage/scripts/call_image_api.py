@@ -42,7 +42,9 @@ def main() -> None:
     src.add_argument("--prompt-file", type=Path)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--ref", action="append", type=Path, default=[],
-                        help="本页需要原样保真的素材（模型应原样嵌入、不重绘），可多次")
+                        help="本页要带的参考图，可多次。可能是保真素材（照片、截图，原样嵌入），"
+                             "也可能是风格锚点（P1 封面、首张内页，只要版式配色、不要画面内容）"
+                             "——两者的区别只能靠提示词第 9 层写清，脚本不区分")
     parser.add_argument("--size")
     parser.add_argument("--model")
     parser.add_argument("--fit", default="cover", choices=["cover", "contain", "none"])

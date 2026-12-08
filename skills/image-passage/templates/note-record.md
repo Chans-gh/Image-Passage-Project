@@ -13,7 +13,7 @@
 - url:
 - captured_at:        <!-- YYYY-MM-DD -->
 - capture_status:     <!-- ok / partial / failed -->
-- collector:          <!-- xhs_api / xhs_page / xhs_cdp / wechat_page / wechat_shot -->
+- collector:          <!-- xhs_page / xhs_cdp / wechat_page / wechat_shot（xhs_api 已停用，不得再用） -->
 - keyword:
 - authorized_by:      <!-- 页面通道必填 user_link；其余留空。见 note-contract.md §2.1.1 -->
 

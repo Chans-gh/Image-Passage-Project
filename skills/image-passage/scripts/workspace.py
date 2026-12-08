@@ -3,7 +3,9 @@
 
     python3 workspace.py init                     # 建立 image-passage-work/ 和 profile.md
     python3 workspace.py new <项目名> [--platform xiaohongshu|wechat-tietu|both]
-    python3 workspace.py page <项目名> P03
+    python3 workspace.py page <项目名> P03 [--allow-no-brief]
+                                                  # 建页前检查：参照项目必须已有填完的
+                                                  # note-brief.md，否则拒绝（见 references/note-brief.md）
     python3 workspace.py adopt <项目名> P03 v2 --qa pass
                                                   # 记录采用版本并复制到 final/
                                                   # --qa 必填：pass / pass-script-only / unchecked
@@ -11,6 +13,9 @@
     python3 workspace.py prereq <项目名> --scenario wechat-ref
     python3 workspace.py prereq <项目名> --item Q2 --status missing --note "用户说找不到底部栏"
                                                   # 前置条件清单（references/prerequisites.md）
+    python3 workspace.py render <项目名> --mode native --generate yes --see yes --reference-support yes
+                                                  # 记录渲染路线，并按能力推 qa_mode
+                                                  # （见 references/render-routing.md §二）
     python3 workspace.py status <项目名> [--strict]  # 进度、质检分布与一致性检查
     python3 workspace.py gate <项目名> [--allow-legacy]  # 交付前总检，未看图即不可交付
     python3 workspace.py list
@@ -43,8 +48,25 @@ from _common import (  # noqa: E402
 
 PAGE_RE = re.compile(r"^P(\d{1,3})$", re.I)
 
+# plan.md「逐页策划」里的页块标题：`### P01｜封面`。页数以它为准，不看 pages/ 目录有几个。
+PLAN_BLOCK_RE = re.compile(r"(?m)^###\s+(P\d{2})\b")
+
 QA_VISUAL = ("pass", "visual")
 QA_SCRIPT = ("pass-script-only", "script+ocr", "script")
+
+
+def planned_page_count(project: Path) -> int:
+    """从 plan.md 数策划页数。
+
+    为什么用 plan.md 而不用 `pages/` 下的目录数：目录是一边做一边建的。
+    策划 5 页、实际只建到 P02 时，按目录数得 2，`gate` 就只核对两页并通过——
+    把「少做了 3 页」说成「已经齐了」。plan.md 是页数的出处。
+    """
+    plan = project / "plan.md"
+    if not plan.is_file():
+        return 0
+    return len(set(PLAN_BLOCK_RE.findall(plan.read_text(encoding="utf-8"))))
+
 
 
 def qa_kind(qa: str | None) -> str:
@@ -134,18 +156,82 @@ def cmd_new(args: argparse.Namespace) -> None:
             target.write_text(fill((TEMPLATES_DIR / tpl).read_text(encoding="utf-8"), **values), encoding="utf-8")
     state = json.loads(fill((TEMPLATES_DIR / "state.json").read_text(encoding="utf-8"), **values))
     state["created"] = now()
+    pages = getattr(args, "pages", None)
+    if pages:
+        # 用户开口就说了页数时直接记下，省掉后面再 `state config.pages_total` 一步
+        state["config"]["pages_total"] = int(pages)
     write_state(project, state, "项目创建")
     print(f"已创建项目：{project}")
+    if not pages:
+        print("页数：未设置。策划定了页数后写一次："
+              f"python3 scripts/workspace.py state {name} config.pages_total <页数>"
+              "（也可以在新建时用 --pages N 直接给定）")
+
+
+BRIEF_OPEN_VERDICTS = ("viral", "forced")   # 闸门放行、真的会拆出页序，也就必须有 brief
+
+
+def brief_verdict(project: Path) -> str:
+    """`note-analysis.md` 里「爆款判定」的结论；没有分析文件或读不出时返回空串。
+
+    只有 `viral` / `forced` 会产出页序与重组，也才需要 `note-brief.md`。
+    `not_viral` / `undecided` 不拆，没有 brief 是正常路径。
+    """
+    analysis = project / "note-analysis.md"
+    if not analysis.is_file():
+        return ""
+    try:
+        import check_note_analysis as cna
+    except ImportError:          # 技能目录不完整时不拦，交给对应的检查脚本报
+        return ""
+    try:
+        secs = cna.read_sections(analysis.read_text(encoding="utf-8"))
+        return cna.read_viral(secs).get("verdict", "")
+    except (OSError, ValueError):
+        return ""
+
+
+def brief_gate(project: Path) -> tuple[str, str] | None:
+    """写第一张规格单前的交接检查。返回 (判定结论, 问题描述)，无需拦截时返回 None。
+
+    规则（`references/note-brief.md`）：生图只吃图文规格，不直接读拆解报告。
+    没有这道检查时，整条规则只活在文档里——阶段表不提，就没有任何一步会执行它。
+    """
+    verdict = brief_verdict(project)
+    if verdict not in BRIEF_OPEN_VERDICTS:
+        return None
+    brief = project / "note-brief.md"
+    if not brief.is_file():
+        return verdict, "缺 note-brief.md（图文规格）"
+    if "TODO" in brief.read_text(encoding="utf-8"):
+        return verdict, "note-brief.md 还有 TODO 未填完"
+    return None
 
 
 def cmd_page(args: argparse.Namespace) -> None:
     project = project_dir(args.name)
     page = norm_page(args.page)
     pdir = project / "pages" / page
-    pdir.mkdir(parents=True, exist_ok=True)
+    spec = pdir / "spec.md"
     state = read_state(project)
     total = state.get("config", {}).get("pages_total") or "N"
-    spec = pdir / "spec.md"
+    gate_note = ""
+    if not spec.exists():
+        blocked = brief_gate(project)
+        if blocked:
+            verdict, problem = blocked
+            if not args.allow_no_brief:
+                die(
+                    f"{problem}（爆款判定结论：{verdict}）。\n"
+                    "生图只能从图文规格来，不能直接读拆解报告（references/note-brief.md）。\n"
+                    f"先跑：python3 scripts/build_brief.py --record {project.name}/inputs/note-*.md "
+                    f"--analysis {project.name}/note-analysis.md --out {project.name}/note-brief.md\n"
+                    f"补完 TODO 后跑：python3 scripts/check_note_brief.py {project.name}/note-brief.md\n"
+                    "确属历史项目、要跳过交接，加 --allow-no-brief，并在交付报告里写明跳过了这一步。"
+                )
+            print(f"警告：{problem}；已按 --allow-no-brief 继续。规格单仍须自己保证不混进归纳。")
+            gate_note = "（--allow-no-brief）"
+    pdir.mkdir(parents=True, exist_ok=True)
     if not spec.exists():
         spec.write_text(fill((TEMPLATES_DIR / "spec.md").read_text(encoding="utf-8"),
                              PAGE=page, NUM=str(int(page[1:])), TOTAL=str(total)), encoding="utf-8")
@@ -163,17 +249,93 @@ def cmd_page(args: argparse.Namespace) -> None:
     entry.setdefault("versions", [])
     entry.setdefault("adopted", None)
     entry.setdefault("attempts", 0)
-    write_state(project, state, f"{page} 建立规格单")
+    write_state(project, state, f"{page} 建立规格单{gate_note}")
     print(f"已准备：{pdir}")
+
+
+IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp", ".bmp")
+
+
+def page_images(pdir: Path) -> list[Path]:
+    """本页目录下所有图片，按名字排序。找图失败时用来提示「其实有哪些」。"""
+    if not pdir.is_dir():
+        return []
+    return sorted(p for p in pdir.iterdir() if p.is_file() and p.suffix.lower() in IMAGE_SUFFIXES)
+
+
+def next_version(pdir: Path) -> str:
+    """下一个可用的版本号：已有 v1、v3 时给 v4，没有就给 v1。"""
+    used = [int(m.group(1)) for p in page_images(pdir)
+            if (m := re.fullmatch(r"v(\d+)\.png", p.name, re.I))]
+    return f"v{max(used) + 1}" if used else "v1"
+
+
+def cmd_import_image(args: argparse.Namespace) -> None:
+    """把生成器产出的图片收进 `pages/PNN/vN.png`。
+
+    生图工具的文件名通常是「提示词前缀＋时间戳」的长中文名，还可能落在别的目录；
+    `adopt` 只认 `vN.png`。这一步只负责改名与归位，**不标记采用**——
+    质检方式要在 `adopt --qa` 时声明，两件事不能合并。
+    """
+    project = project_dir(args.name)
+    page = norm_page(args.page)
+    src = Path(args.source).expanduser()
+    if not src.is_file():
+        die(f"源图片不存在：{src}")
+    if src.suffix.lower() not in IMAGE_SUFFIXES:
+        die(f"不是图片文件：{src}（支持 {' '.join(IMAGE_SUFFIXES)}）")
+
+    pdir = project / "pages" / page
+    pdir.mkdir(parents=True, exist_ok=True)
+    version = (args.version if args.version.startswith("v") else "v" + args.version) \
+        if args.version else next_version(pdir)
+    dest = pdir / f"{version}.png"
+    if dest.exists() and not args.force:
+        die(f"{dest.name} 已存在。要覆盖加 --force，或换个版本号 --version vN"
+            f"（下一个可用：{next_version(pdir)}）")
+
+    if src.suffix.lower() == ".png":
+        shutil.copy(src, dest)
+    else:
+        # 转成 PNG：后续 adopt / fit / OCR 都按 .png 走，格式不统一会在后半段炸
+        try:
+            from PIL import Image
+        except ImportError:
+            die(f"源图是 {src.suffix}，转 PNG 需要 Pillow。没装的话先转成 .png 再导入")
+        with Image.open(src) as im:
+            im.save(dest, "PNG")
+
+    size = ""
+    try:
+        from PIL import Image
+        with Image.open(dest) as im:
+            w, h = im.size
+        ratio = "3:4" if abs(w / h - 3 / 4) < 0.01 else f"不是 3:4（{w}x{h}）"
+        size = f"{w}x{h}，{ratio}"
+    except Exception:  # noqa: BLE001 — 读尺寸只为提示，读不出来不该让导入失败
+        pass
+
+    print(f"已导入：{src.name} → pages/{page}/{version}.png" + (f"（{size}）" if size else ""))
+    if size and "不是 3:4" in size:
+        print(f"提示：尺寸不是 3:4，用 python3 scripts/image_tools.py fit pages/{page}/{version}.png"
+              f" pages/{page}/{version}.png 裁切")
+    print(f"下一步：python3 scripts/workspace.py adopt {args.name} {page} {version} --qa <pass|pass-script-only|unchecked>")
 
 
 def cmd_adopt(args: argparse.Namespace) -> None:
     project = project_dir(args.name)
     page = norm_page(args.page)
     version = args.version if args.version.startswith("v") else "v" + args.version
-    src = project / "pages" / page / f"{version}.png"
+    pdir = project / "pages" / page
+    src = pdir / f"{version}.png"
     if not src.is_file():
-        die(f"找不到 {src}")
+        # 找不到时列出实际有哪些图——只说「找不到 v1.png」等于让用户自己猜该改哪个名字
+        others = [p.name for p in page_images(pdir)]
+        if others:
+            die(f"找不到 {src.name}，但 {page} 目录下有：{'、'.join(others)}\n"
+                f"用 python3 scripts/workspace.py import-image {args.name} {page} <图片路径> 导入并改名为规范名")
+        die(f"找不到 {src}（{page} 目录下没有图片）。生成后用 "
+            f"python3 scripts/workspace.py import-image {args.name} {page} <图片路径> 导入")
     state = read_state(project)
     qa_mode = (state.get("render") or {}).get("qa_mode")
     if args.qa is None:
@@ -190,11 +352,23 @@ def cmd_adopt(args: argparse.Namespace) -> None:
     entry["qa"] = qa_value
     entry["qa_checked_at"] = now()
     entry.pop("blocked_reason", None)
+    # 页数没登记时按策划回写一次。只补空，不覆盖已登记的值——
+    # 策划中途增减页后用户可能手动改过，adopt 不该把它冲掉。
+    inferred = 0
+    cfg = state.setdefault("config", {})
+    if not isinstance(cfg.get("pages_total"), int):
+        n = planned_page_count(project)
+        if n:
+            cfg["pages_total"] = n
+            inferred = n
     shutil.copy(src, project / "final" / f"{page}.png")
     write_state(project, state, f"{page} 采用 {version}（质检：{qa_value}）")
     print(f"{page} 采用 {version} → final/{page}.png（qa：{qa_value}）")
     if qa_value != "pass":
         print("提醒：本页未经视觉检查，交付前需逐张人工抽查，报告里注明「未经视觉检查」")
+    if inferred:
+        print(f"提示：config.pages_total 原本未设置，已按 plan.md 的 {inferred} 个页块写为 {inferred}。"
+              f"与策划不符时用 python3 scripts/workspace.py state {args.name} config.pages_total <页数> 更正")
 
 
 def cmd_block(args: argparse.Namespace) -> None:
@@ -265,7 +439,7 @@ def cmd_prereq(args: argparse.Namespace) -> None:
         if key not in PREREQ_ITEMS:
             die(f"未知条目 {args.item}，可选：{', '.join(k for k in PREREQ_ITEMS if k not in PREREQ_RETIRED)}")
         if key in PREREQ_RETIRED:
-            die(f"{key} 已停用：接口通道不设核对项（references/prerequisites.md §二之末）")
+            die(f"{key} 已停用：它对应的小红书接口通道已移除（references/prerequisites.md §二之末）")
         if not args.status:
             die("--item 必须同时给 --status")
         if args.status not in PREREQ_STATUS:
@@ -332,6 +506,78 @@ def cmd_state(args: argparse.Namespace) -> None:
     shown = json.dumps(value, ensure_ascii=False)
     write_state(project, state, args.event or f"{args.key} = {shown}")
     print(f"{args.key} = {shown}")
+
+
+def derive_qa_mode(mode: str, see: str) -> str:
+    """按 render-routing.md §二 的表推质检方式。
+
+    为什么必须由脚本推、不允许手填：`qa_mode` 决定 `adopt --qa pass` 能不能过、
+    `gate` 拦不拦。手填的话，「能看图」的环境可以填 `unchecked` 自我降级图省事，
+    反过来「不能看图」也能填 `visual` 骗过闸门——而这个字段的全部作用就是防这个。
+    `see` 为 unknown 时按不能看图处理（宁可拦，不可放过）。
+    """
+    if mode == "none":
+        return "unchecked"
+    return "visual" if see == "yes" else "script+ocr"
+
+
+def cmd_render(args: argparse.Namespace) -> None:
+    """写 state.json 的 render 段，并同步 capabilities 与 qa_mode。
+
+    单独一个子命令，不用 `state render.xxx` 逐字段写：那要写五个字段，
+    漏一个就留下自相矛盾的记录（实测有项目 `mode=none` 却 `qa_mode=visual`）。
+    """
+    project = project_dir(args.name)
+    state = read_state(project)
+    render = state.setdefault("render", {})
+
+    if render.get("locked") and not args.force:
+        die(f"渲染已在 P1 采用时锁定（mode={render.get('mode') or '未定'}），同一套图中途不换。\n"
+            f"确实要换，按「改变主风格」处理：重新生成并确认 P1，已完成的页按新风格重做；\n"
+            f"确认后加 --force 再执行一次。")
+
+    mode = args.mode
+    if mode is None:
+        # 没给 --mode 就按生图能力推：能生图 → native，不能 → none。
+        # 不推 api：那要求用户已配好 KEY，光看能力推不出来。
+        if args.generate == "yes":
+            mode = "native"
+        elif args.generate == "no":
+            mode = "none"
+        else:
+            die("没给 --mode 时，--generate 必须是 yes 或 no，否则推不出路线。")
+
+    if mode in ("native", "api") and args.generate == "no":
+        die(f"--mode {mode} 需要生图能力，但 --generate no 说明用不了。\n"
+            f"改成 --generate yes；确实不能生图请用 --mode none。")
+
+    qa_mode = derive_qa_mode(mode, args.see)
+
+    render["mode"] = mode
+    render["capabilities"] = {
+        "generate": {"yes": True, "no": False}.get(args.generate),
+        "see": {"yes": True, "no": False}.get(args.see),
+    }
+    render["reference_support"] = args.reference_support
+    render["qa_mode"] = qa_mode
+    if args.tool:
+        render["tool"] = args.tool
+    if args.model:
+        render["model"] = args.model
+
+    write_state(project, state, f"render: mode={mode} qa_mode={qa_mode}")
+
+    print(f"渲染路线：{mode}   参考图：{args.reference_support}   质检方式：{qa_mode}")
+    if mode == "none":
+        print("· 不出图：先完成策划和文案，并说明怎样才能出图")
+    elif args.see == "unknown":
+        print("⚠ 没说明能不能看图，按「不能」处理：交付说明须写明「未经视觉检查」")
+    elif qa_mode == "script+ocr":
+        print("· 不能看图：只能靠 OCR 抽查，交付说明须写明「未经视觉检查」")
+    if args.reference_support == "unknown":
+        print("· 参考图支持未知：先出 1 页含素材的样张验证，不通过按 no 处理")
+    if render.get("locked"):
+        print("· 注意：该项目 render.locked 仍为 true，本次是 --force 覆盖")
 
 
 def cmd_status(args: argparse.Namespace) -> None:
@@ -470,7 +716,10 @@ def cmd_gate(args: argparse.Namespace) -> None:
 
     finals = sorted(p.stem for p in (project / "final").glob("P*.png"))
     if not isinstance(total, int) or total <= 0:
-        message = "config.pages_total 未设置，无法核对页数"
+        # 报错要能直接照抄去修。缺配置和缺成品是两类问题，别混在一起让人猜。
+        message = ("config.pages_total 未设置，无法核对页数。补写："
+                   f"python3 scripts/workspace.py state {state.get('project') or project.name}"
+                   " config.pages_total <页数>")
         if args.allow_legacy:
             warnings.append(message)
             total = max(len(finals), len(pages))
@@ -568,13 +817,21 @@ def main() -> None:
     p = sub.add_parser("init"); p.add_argument("--force", action="store_true"); p.set_defaults(func=cmd_init)
     p = sub.add_parser("new"); p.add_argument("name")
     p.add_argument("--platform", default="xiaohongshu", choices=["xiaohongshu", "wechat-tietu", "both"])
+    p.add_argument("--pages", type=int, help="策划页数；已知就直接记下，省掉后面 state config.pages_total")
     p.add_argument("--force", action="store_true"); p.set_defaults(func=cmd_new)
     p = sub.add_parser("page"); p.add_argument("name"); p.add_argument("page")
+    p.add_argument("--allow-no-brief", action="store_true",
+                   help="参照项目缺 note-brief.md 或仍有 TODO 时仍建页；会在 state 日志里留下标记")
     p.set_defaults(func=cmd_page)
     p = sub.add_parser("adopt"); p.add_argument("name"); p.add_argument("page"); p.add_argument("version")
     p.add_argument("--qa", default=None, choices=["pass", "visual", "pass-script-only", "unchecked"],
                    help="必填：pass=逐页看过图；pass-script-only=只跑了脚本；unchecked=没看图")
     p.set_defaults(func=cmd_adopt)
+    p = sub.add_parser("import-image", help="把生成器产出的图片改名归位为 pages/PNN/vN.png")
+    p.add_argument("name"); p.add_argument("page"); p.add_argument("source")
+    p.add_argument("--version", help="指定版本号，如 v2；不给就用下一个可用号")
+    p.add_argument("--force", action="store_true", help="覆盖已存在的同名文件")
+    p.set_defaults(func=cmd_import_image)
     p = sub.add_parser("block"); p.add_argument("name"); p.add_argument("page"); p.add_argument("reason")
     p.set_defaults(func=cmd_block)
     p = sub.add_parser("prereq"); p.add_argument("name")
@@ -587,6 +844,20 @@ def main() -> None:
     p = sub.add_parser("state"); p.add_argument("name"); p.add_argument("key"); p.add_argument("value")
     p.add_argument("--event", default=None)
     p.set_defaults(func=cmd_state)
+    p = sub.add_parser("render", help="记录渲染路线并按能力推 qa_mode")
+    p.add_argument("name")
+    p.add_argument("--mode", choices=["native", "api", "none"], default=None,
+                   help="不给就按 --generate 推：yes→native，no→none")
+    p.add_argument("--generate", choices=["yes", "no", "unknown"], default="unknown",
+                   help="环境里有没有可调用的生图工具")
+    p.add_argument("--see", choices=["yes", "no", "unknown"], default="unknown",
+                   help="当前模型能不能读取图片内容")
+    p.add_argument("--reference-support", choices=["yes", "no", "unknown"], default="unknown",
+                   help="生图工具能不能接收参考图并原样保留其中素材")
+    p.add_argument("--tool", default=None, help="生图工具名，例如 WorkBuddy-ImageGen")
+    p.add_argument("--model", default=None)
+    p.add_argument("--force", action="store_true", help="已锁定仍要改（按「改变主风格」处理）")
+    p.set_defaults(func=cmd_render)
     p = sub.add_parser("status"); p.add_argument("name")
     p.add_argument("--strict", action="store_true", help="有未看图页时退出码 2")
     p.set_defaults(func=cmd_status)

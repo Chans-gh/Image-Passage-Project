@@ -6,7 +6,8 @@
 
 查 references/note-contract.md 第六节列出的十项，外加跨平台一致性：
 微信的互动数只能来自截图（source = shot / user），且 metrics_verified 必须为 false；
-小红书未验证能拿到内页图，media_count 大于 1 直接报错。
+小红书两条通道（`xhs_page` / `xhs_cdp`）都是页面值，metrics_verified 必须为 false。
+`xhs_api`（第三方接口通道）已于 2026-12-07 停用，记录里出现即报 `collector-retired`。
 
 本脚本不抓页面、不读图片、不判断内容好坏。只依赖标准库。
 退出码：有 error 时为 1。
@@ -41,9 +42,18 @@ def _tr():
 
 PLATFORMS = {"xiaohongshu", "wechat"}
 STATUSES = {"ok", "partial", "failed"}
-COLLECTORS = {"xhs_api", "xhs_page", "xhs_cdp", "wechat_page", "wechat_shot"}
+COLLECTORS = {"xhs_page", "xhs_cdp", "wechat_page", "wechat_shot"}
+# xhs_api 已停用（2026-12-07）：不再外接第三方接口。
+# 取值保留在这里，只为给旧记录一个准确的说法——新记录一律不得使用。
+# 与 PREREQ_RETIRED 同一做法：停用标出，不删除、不重编。
+COLLECTORS_RETIRED = {
+    "xhs_api": "已停用：本项目不再外接第三方接口，"
+               "小红书改用 xhs_page（页面通道）或 xhs_cdp（MediaCrawler）",
+}
 PRECISIONS = {"exact", "approx", "missing", "unsupported"}
 SOURCES = {"api", "page", "shot", "user"}
+# `api` 保留在枚举里只为读旧记录（2026-12-07 接口通道停用前采的那批）。
+# 新记录不得再标 api：小红书两个 collector 与微信都各有检查在拦。
 METRICS = ["likes", "collects", "comments", "shares", "reads"]
 
 # notes 里必须出现「来源通道」的说法（任一即可）
@@ -151,6 +161,8 @@ def check(path: Path) -> dict:
     collector = meta.get("collector", "").strip()
     if not collector:
         err("missing-required", "collector", "必填：collector 为空")
+    elif collector in COLLECTORS_RETIRED:
+        err("collector-retired", "collector", COLLECTORS_RETIRED[collector])
     elif collector not in COLLECTORS:
         err("bad-enum", "collector", f"collector 只能是 {' / '.join(sorted(COLLECTORS))}")
 
@@ -210,10 +222,9 @@ def check(path: Path) -> dict:
     # <<< TRACE-END
 
     # ── 平台特定的媒体规则 ──
-    # 接口通道确实没有 imageList；页面通道有，但须标明来源。
-    if platform == "xiaohongshu" and collector == "xhs_api" and mc.isdigit() and int(mc) > 1:
-        err("xhs-media-overclaim", "media_count",
-            "collector 是 xhs_api，接口没有 imageList，media_count 不应大于 1")
+    # 原先这里卡过 `xhs_api` ＋ media_count > 1（接口没有 imageList）。
+    # 该通道 2026-12-07 停用后，collector 校验会先报 `collector-retired`，
+    # 这条分支永远不会命中，故移除；页面通道的 `media_count` 规则在下方。
 
     # 页面通道的落地要求：两个平台同一口径，不能只约束小红书。
     #
@@ -291,15 +302,21 @@ def check(path: Path) -> dict:
                 continue
         # 值必须是非负整数或空
         if value and not re.fullmatch(r"\d+", value):
-            err("bad-value", "互动", f"{name} 的值「{value}」应为非负整数或空")
+            err("bad-value", "互动",
+                f"{name} 的值「{value}」应为非负整数或空。"
+                "平台显示的「10万+」「1.2万」「24.8K」要按下限换算成 100000 / 12000 / 24800，"
+                "原始写法记到边界说明的 notes 里（note-contract.md §三）")
         # 精度与值的一致性
         if prec in ("missing", "unsupported") and value:
             err("precision-value-conflict", "互动",
                 f"{name} 标 {prec} 却有值「{value}」，二者矛盾")
         if prec in ("exact", "approx") and not value:
             err("precision-value-conflict", "互动", f"{name} 标 {prec} 却没有值")
-        # 未验证来源不得标 exact-verified 以外的问题：值只能是参考
-        if prec == "approx" and value and int(value) < 10000:
+        # 未验证来源不得标 exact-verified 以外的问题：值只能是参考。
+        # `value.isdigit()` 不能省：上面 bad-value 已经报错，但报错不等于可以
+        # 拿它去 int()。写成「10万+」时 int() 抛 ValueError，整个校验器崩掉，
+        # 用户拿到的是 traceback 而不是那句本来已经写好的可照抄的提示。
+        if prec == "approx" and value.isdigit() and int(value) < 10000:
             warn("approx-suspicious", "互动",
                  f"{name} 标 approx 但值只有 {value}，约数通常出现在 1 万以上，请确认原始显示")
 
@@ -330,9 +347,29 @@ def check(path: Path) -> dict:
             err("wechat-verified", "metrics_verified",
                 "微信侧互动数未经接口校验，metrics_verified 必须为 false")
 
+    # ── xhs_page：接口通道停用后，小红书侧不存在「已校验」的互动数 ──
+    # 原先这条只对 xhs_cdp 生效，因为 xhs_api 能给出精确整数，xhs_page 也就没人卡。
+    # 2026-12-07 接口通道移除后，小红书已无任何精确来源，两个 collector 同一口径。
+    if collector == "xhs_page":
+        verified = bound.get("metrics_verified", "").strip().lower()
+        if verified not in ("false", "否"):
+            err("xhs-page-verified", "metrics_verified",
+                "xhs_page 的互动数是页面渲染值，不是接口返回值，metrics_verified 必须为 false")
+        for name, (value, prec, src) in seen.items():
+            if prec in ("missing", "unsupported"):
+                continue
+            if src == "api":
+                err("xhs-page-source", "互动",
+                    f"{name} 的来源标成了 api。页面通道取的是页面值，只能标 page")
+            if prec == "exact" and value.isdigit() and int(value) >= 1000 and int(value) % 1000 == 0:
+                warn("approx-cited-as-exact", "互动",
+                     f"{name} 记为 {value}（exact），是个整千数。"
+                     "页面通道上万会缩写成「24.8K」这类约数，"
+                     "确认这条原始值真是精确整数而不是换算来的")
+
     # ── xhs_cdp：互动数来自页面渲染，不得当作已校验 ──
     # MediaCrawler 的 liked_count 返回 '1.5万' 这种字符串，不是接口原始整数。
-    # 它比 xhs_api 更容易被误当成精确值，所以单独卡一道。
+    # 它比页面通道更容易被误当成精确值（中文「万」不显眼），所以单独卡一道。
     if collector == "xhs_cdp":
         verified = bound.get("metrics_verified", "").strip().lower()
         if verified not in ("false", "否"):

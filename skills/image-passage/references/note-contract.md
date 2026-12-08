@@ -34,7 +34,7 @@
 | 分析 ↛ 采集 | 分析层不得再发起请求、不得回读页面、不得因为缺字段而自行补抓 |
 | 平台 ↛ 平台 | 小红书实现与微信实现互不调用、互不 fallback。一方失败不自动换另一方 |
 
-**为什么要这层**：两个平台的取数方式完全不同（一个走接口、一个走页面＋截图），但**下游要做的事是同一件**——拆结构、找元素、重新组装。把差异挡在契约外面，下游才能只写一遍。
+**为什么要这层**：两个平台的取数方式完全不同（小红书走页面内嵌数据，微信走页面＋截图），但**下游要做的事是同一件**——拆结构、找元素、重新组装。把差异挡在契约外面，下游才能只写一遍。
 
 ## 二、字段
 
@@ -45,23 +45,26 @@
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
 | `platform` | 枚举 | 是 | `xiaohongshu` / `wechat` |
-| `note_id` | 字符串 | 是 | 平台内唯一标识；微信为链接末段，小红书为 `workId` |
+| `note_id` | 字符串 | 是 | 平台内唯一标识；微信为链接末段，小红书为 `noteId` |
 | `url` | 字符串 | 是 | 可回访的地址 |
 | `captured_at` | 日期 | 是 | 采集日期 `YYYY-MM-DD` |
 | `capture_status` | 枚举 | 是 | `ok`（全取到）/ `partial`（部分取到）/ `failed`（取不到） |
-| `collector` | 枚举 | 是 | `xhs_api` / `xhs_page` / `xhs_cdp` / `wechat_page` / `wechat_shot` |
+| `collector` | 枚举 | 是 | `xhs_page` / `xhs_cdp` / `wechat_page` / `wechat_shot` |
 | `keyword` | 字符串 | 否 | 采集时用的搜索词，用于分组对照 |
 | `authorized_by` | 枚举 | 页面通道必填 | 谁要求的这次采集，见 §2.1.1；其余情况可留空 |
 
-**`collector` 五个取值的差别**：
+**`collector` 四个取值的差别**：
 
 | 取值 | 平台 | 走什么 | 内页图 | 互动数精度 |
 |---|---|---|---|---|
-| `xhs_api` | 小红书 | 第三方结构化接口 | 只有封面 | 精确整数 |
 | `xhs_page` | 小红书 | 笔记页内嵌数据，换移动 UA | 全部 | 约数 |
 | `xhs_cdp` | 小红书 | 复用本机已登录 Chrome（CDP） | 全部 | 约数 |
 | `wechat_page` | 微信 | 公众号页面 | 全部 | 无（平台不下发） |
 | `wechat_shot` | 微信 | 用户截图 | 只有 1 张 | 读数，仅参考 |
+
+**原第五个取值 `xhs_api`（第三方接口通道）已于 2026-12-07 停用**，本项目不再外接第三方接口。取值不再接受：记录里出现即报 `collector-retired`。之所以把它写在这里而不是悄悄删掉，是因为**旧记录里还会有这个值**，需要给出一句准确的解释，而不是「未知枚举」。
+
+停用的连带后果，下游须知：**小红书侧从此没有任何精确互动数**（`metrics_verified` 恒 `false`），同批相对判定与「判定不是爆款」在小红书侧不可用，见 `viral-detection.md` §六。
 
 `xhs_page` 与 `xhs_cdp` 的**数据等价**（都是页面值、都有全部内页图），分成两档是因为**取数方式不同**：前者换 UA，后者用真实登录态。混标会让「这条到底怎么来的」查不清。选择依据见 `mediacrawler-capture.md` §一。
 
@@ -128,7 +131,7 @@
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| `metrics_verified` | 布尔 | 互动数是否经平台接口校验。**微信一律 `false`** |
+| `metrics_verified` | 布尔 | 互动数是否经平台接口校验。**两平台一律 `false`**——小红书无接口通道，微信无接口 |
 | `rights` | 字符串 | 权利说明，如「他人内容，仅参照」 |
 | `notes` | 字符串 | 缺口、冲突、待确认 |
 
@@ -198,12 +201,12 @@
 
 | source | 含义 | 可信度 |
 |---|---|---|
-| `api` | 第三方接口返回的结构化字段 | 高，原件可复核 |
+| `api` | 第三方接口返回的结构化字段（**已无合法来源**，2026-12-07 接口通道停用后仅存在于旧记录） | — 不再接受 |
 | `page` | 页面 HTML 内嵌数据 | 高，原件可复核 |
 | `shot` | 用户提供截图，人工或视觉读图 | **仅参考**，无法校验真伪 |
 | `user` | 用户口头提供 | **仅参考** |
 
-`source = shot` 或 `user` 时，`metrics_verified` 必须为 `false`，且下游**不得据此判断热度或排序**。
+**两平台现在都只能是 `page` / `shot` / `user`，`metrics_verified` 一律 `false`。** 页面值是渲染值、截图与口述无法复核，下游**不得据此判断热度或排序**（`viral-detection.md` §九）。
 
 ## 五、平台差异映射
 
@@ -211,25 +214,24 @@
 
 | 字段 | 小红书 | 微信 |
 |---|---|---|
-| `title` | 接口 `workTitle` | 页面 `title` |
-| `body` | 接口 `workDesc` | 页面 `desc`，**需两层解码**（`\x26` → `&`，再 HTML 实体），去标签 |
-| `tags` | 从 `workDesc` 抽 `#话题`；页面通道用 `tagList[].name`（正文里是 `#话题[话题]#`） | 从 `desc` 抽 `#话题`，先去零宽字符 |
-| `author` | `accountNickname`；页面通道 `user.nickName`（大写 N） | `nick_name` |
-| `published_at` | `workPublishTime`；页面通道 `time`（**毫秒**） | `create_timestamp`（秒级）＋ `create_time` 互校 |
+| `title` | 页面 `title` | 页面 `title` |
+| `body` | 页面 `desc` | 页面 `desc`，**需两层解码**（`\x26` → `&`，再 HTML 实体），去标签 |
+| `tags` | **`tagList[].name`**（正文里是 `#话题[话题]#`，别用正则从正文抽） | 从 `desc` 抽 `#话题`，先去零宽字符 |
+| `author` | `user.nickName`（大写 N；MediaCrawler 为脱敏值） | `nick_name` |
+| `published_at` | `time`（**毫秒**） | `create_timestamp`（秒级）＋ `create_time` 互校 |
 | `service_type` | 不适用，留空 | `new_service_type` |
-| **媒体** | 接口**只有封面 1 张**（`coverUrl`）；页面通道有全部内页（`imageList`，默认不启用，见 `xhs-capture.md` §二之二） | **全部内页**（`picture_page_info_list`，上限 20） |
-| `likes` | `workLikedCount`（api）／`likedCount`（page，可能是 `24.8K`） | 截图（shot） |
-| `collects` | `workCollectedCount`（api）／`collectedCount`（page） | 截图（shot） |
-| `comments` | `workCommentsCount`（api）／`commentCount`（page） | 截图（shot） |
-| `shares` | `workSharedCount`（api）／`shareCount`（page，可能是 `2,044`） | 截图（shot） |
+| **媒体** | **全部内页**（`imageList`；页面通道默认不启用，见 `xhs-capture.md` §二之二） | **全部内页**（`picture_page_info_list`，上限 20） |
+| `likes` | `likedCount`（page，可能是 `24.8K`） | 截图（shot） |
+| `collects` | `collectedCount`（page） | 截图（shot） |
+| `comments` | `commentCount`（page） | 截图（shot） |
+| `shares` | `shareCount`（page，可能是 `2,044`） | 截图（shot） |
 | `reads` | **unsupported** | **unsupported** |
 
 **必须承认的不对称**：
 
-- **小红书接口拿得到互动数、拿不到内页图**；**微信拿得到内页图、拿不到接口互动数**。
-- 因此 `media_count` 在小红书接口通道为 `1`（只有封面），在微信侧为实际页数。
-- 小红书**页面通道**能补上内页图，但要付出两样代价：`metrics_verified = false`（互动数变约数）、以及合规上的判断（`xhs-capture.md` §七）。
-- 这个不对称**不会被契约抹平**。契约统一的是「叫什么、怎么标」，不是「一定都有」。同一个平台的两条通道之间也不抹平——`collector` 不同，`media_count` 与 `metrics_verified` 的合法取值就不同。
+- **小红书拿得到全部内页图，但拿不到精确互动数**（互动数一律是页面值）；**微信拿得到内页图，互动数只能来自截图**。
+- 因此两平台的 `metrics_verified` 都是 `false`。**原先「小红书走接口可置 true」这一档随通道停用一起消失**，`true` 现在没有合法来源。
+- 这个不对称**不会被契约抹平**。契约统一的是「叫什么、怎么标」，不是「一定都有」。同一个平台的两条通道之间也不抹平——`collector` 不同，`notes` 与 `authorized_by` 的要求就不同。
 
 ## 六、归一化检查清单
 
@@ -242,7 +244,7 @@
 5. 互动表五行齐全（含 `reads`），每行有合法的精度与来源
 6. `missing` / `unsupported` 的行值为空；有值的行精度不是 `missing`
 7. `platform = wechat` 时，互动 `source` 只能是 `shot` / `user`，`metrics_verified` 必须 `false`
-8. `platform = xiaohongshu` 时，`media_count > 1` 只在 `collector = xhs_page` 或 `xhs_cdp` 下成立（页面类通道）；`collector = xhs_api` 却大于 1 要报错——接口确实没有 `imageList`
+8. `platform = xiaohongshu` 时：`collector` 只能是 `xhs_page` / `xhs_cdp`（出现 `xhs_api` 报 `collector-retired`，该通道 2026-12-07 停用）；`metrics_verified` 必须为 `false`，互动 `source` 只能是 `page`——小红书已无任何接口来源
 9. `published_at` 与 `captured_at` 都填了时，前者不应晚于后者
 10. `capture_status = failed` 时，`title` / `media_count` 应为空
 11. 页面通道（`xhs_page` / `xhs_cdp` / `wechat_page`）且 `media_count > 1` 时：`authorized_by` 必须是 `user_link`；`notes` 必须写明来源通道；`notes` 不得把数据说成「公开」；不该有 `keyword`
@@ -253,7 +255,7 @@
 | 不做 | 原因 |
 |---|---|
 | 用契约字段表达「是不是爆款」 | 判据在 `viral-detection.md`，结论写在 `note-analysis.md`；契约只放事实，混进判断会让「下游只读契约」变成「下游继承结论」 |
-| 把两平台的同一指标直接比大小 | 取数方式和精度都不同，小红书是接口精确值，微信是截图读数 |
+| 把两平台的同一指标直接比大小 | 取数方式和精度都不同，小红书是页面约数，微信是截图读数 |
 | 在契约里加平台专属字段 | 会破坏「下游只读契约」的前提；平台细节留在各自采集文件 |
 | 让分析层回读原始页面 | 分析层的输入只有契约；缺字段就如实标缺口 |
 | 把 `unsupported` 当 0 | 会被当作「零互动」参与计算 |
