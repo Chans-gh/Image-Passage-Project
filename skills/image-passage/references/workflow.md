@@ -24,7 +24,7 @@
 | `content-templates.md` | 主题 D、读者价值 R、互动目的 I、篇幅 F、模板 T01～T23、钩子 H、页面角色 |
 | `visual-system.md` | 风格 V01～V12、版式 L01～L36、表达元素 E、封面形态 C、风格参数、量化约束、配色、素材保真 |
 | `copywriting.md` | 标题、正文、字数档 S、写法 W、口吻 K、标签、来源、互动、合规 |
-| `promise-chain.md` | 承诺链：主承诺与承诺类型、封面 3 秒三问、封面人物表现力、标题前中后三段、可查项与只能人看项的分界 |
+| `promise-chain.md` | 承诺链：主承诺与承诺类型、封面 3 秒三问、第一眼（缩略图与色彩四项）、封面人物表现力与强度、标题前中后三段、可查项与只能人看项的分界 |
 | `page-generation.md` | 一页一图、规格单、整图生成、页码、逐页流程、失败与修改 |
 | `render-routing.md` | 能力判断、两条渲染路线、参考图门槛 |
 | `prompt-recipes.md` | 生图提示词结构与写法 |
@@ -115,6 +115,7 @@
 1. 查工作区：`python3 scripts/workspace.py list`。有进行中的项目且用户说「继续」，读 `state.json` 从未完成的节点接着做。
 2. 没有 `profile.md`：按 `onboarding.md` 给出四个选择。用户直接提了需求就跳过开场。
 3. 新项目：`python3 scripts/workspace.py new <项目名> --platform <平台>`。项目名用简短中文或英文，不含路径符号。用户开口就说了页数时加 `--pages N`，省掉 ⑥ 再补写一步。
+   **`new` 只铺 `plan.md`、`inputs.md`、`state.json`**，`copy.md`、`style-lock.md` 等到真到那一步再铺：`workspace.py doc <项目名> copy|style-lock`。不要提前建空壳——后面的会话看见 `copy.md` 存在，会当成「文案已写」而跳过整个文案环节。
 
 ### ① 输入归一化
 
@@ -263,7 +264,7 @@ python3 scripts/check_viral.py --target <项目>/inputs/note-A.md --md
 7. P1 说明阅读价值；内页按体裁推进；末页给适合该体裁的收束。页序角色不固定。
 8. **有参照时先给 1 个主方案＋1 个备选**（格式见 ①之二）：每个方案标明依据来自哪条参照的哪一页、哪个 H 或 C 编号。用户选定后再展开逐页策划。**不写「爆款方向」「更抓人」这类无法核对的词。**
 8. 写进 `plan.md`（格式见第五节），版本号从 v1 开始。
-9. 写 `copy.md`（模板 `templates/copy.md`）：标题、正文、标签、首条评论。这一阶段就要写成**可以发布的成稿**，不是提纲。（用户只要策划时跳过这一步。）
+9. 写 `copy.md`（**先铺模板**：`python3 scripts/workspace.py doc <项目名> copy`）：标题、正文、标签、首条评论。这一阶段就要写成**可以发布的成稿**，不是提纲。（用户只要策划时跳过这一步。）
 10. 运行 `python3 scripts/check_copy.py <项目>/copy.md --plan <项目>/plan.md`，检查发布文案与逐页「上图文字」（合规词、占位词、空文字）。有 error 先改再交付。
 11. `state.json`：`workspace.py state <项目> copy.version 1`、`workspace.py state <项目> copy.synced_with_pages false`（还没和图片核对过）。
 
@@ -272,7 +273,7 @@ python3 scripts/check_viral.py --target <项目>/inputs/note-A.md --md
 ### ⑦ P1 与风格锁
 
 1. 按 `page-generation.md` 生成 P1 封面并质检。
-2. 用户确认（或按授权采用）后，填写 `style-lock.md`：13 项参数、描述版、精确版。
+2. 用户确认（或按授权采用）后，填写 `style-lock.md`（**先铺模板**：`python3 scripts/workspace.py doc <项目名> style-lock`）：13 项参数、描述版、精确版。
    填完立刻跑 `python3 scripts/check_style_lock.py <项目>/style-lock.md --plan <项目>/plan.md`。
    **这一关不过就不要开始出图。** 描述版会被逐字粘进每一页提示词，占位句留在里面，等于每页都在传达「请在此写一段风格描述」；13 项没填满，出图时只能靠模型逐页猜，同一套图会越出越不像。
    它与 `gate` 是两道检查，失败含义不同：`gate` 不过是不该交付，这里不过是**不该开始出图**。所以脚本分开，不并入 `gate`。
@@ -286,6 +287,8 @@ python3 scripts/check_viral.py --target <项目>/inputs/note-A.md --md
 按 `page-generation.md` 第六节的流水线，每页：规格单 → 编译 → 生成 → 质检 → 修正 → 采用（`workspace.py adopt`）。用户已授权继续时连续完成，不逐页询问。被中断后依据 `state.json` 继续，不重复、不漏页。
 
 规格单是第 ⑥ 阶段策划内容的逐页提取，**不在这里新写文案**。写完规格单后用 `python3 scripts/check_copy.py --plan <项目>/plan.md --spec-dir <项目>/pages` 核对一次：同一页码的图上文字必须逐字一致，对不上会报 `text-mismatch`，说明提取出错。
+
+编译出 `prompt.md` 之后、出图之前，跑一次 `python3 scripts/check_prompt.py <项目>/pages`：查「声明了序号角标却没写角标里放什么」。实测这种提示词会让模型自己编词（「先一」「再一」）或把整句正文塞进色块，块宽随之参差。**默认只提醒不拦**，想在出图前挡下来加 `--strict`。判据与实测记录见 `prompt-recipes.md` §1.2。
 
 ### ⑨ 文案复核与同步
 

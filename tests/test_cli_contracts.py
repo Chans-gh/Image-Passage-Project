@@ -422,61 +422,6 @@ def test_marked_spec_line_behaves_identically(run_script, tmp_path):
     assert r.returncode == 1
 
 
-# ──────────── 问题 5：未用「」标注的行绕过合规检查（2026-12-07 修） ────────────
-
-
-def test_unmarked_spec_line_does_not_bypass_absolute_check(run_script, tmp_path):
-    """`## 上图文字` 里一行没写「」，不能连合规词一起放过。
-
-    原来的出口是 info `text-unmarked`「无法检查」，然后什么都不做。
-    实测 `- 底部小字：这是全网最好的收纳方法` 在 `--commercial` 下
-    errors=0——一个绝对化用语就这么过去了。
-    **「没标注」只影响字数与跨来源比对，不影响「这一行里有没有违规词」。**
-    """
-    import json
-
-    page = tmp_path / "pages" / "P01"
-    page.mkdir(parents=True)
-    (page / "spec.md").write_text(
-        "# 页面规格单｜P01\n\n## 上图文字\n"
-        "- 主标题：「黄叶先别急着浇水」\n"
-        "- 底部小字：这是全网最好的收纳方法\n",
-        encoding="utf-8",
-    )
-    r = run_script("check_copy.py", "--spec-dir", str(tmp_path / "pages"), "--commercial")
-    data = json.loads(r.stdout)
-    kinds = {i["type"]: i["level"] for i in data["issues"]}
-
-    assert kinds.get("text-unmarked") == "warning", "未标注要升级成 warning，不能还是 info"
-    assert kinds.get("text-absolute") == "error", "未标注行里的绝对化用语必须被拦住"
-    assert r.returncode == 1
-
-
-def test_marked_spec_line_behaves_identically(run_script, tmp_path):
-    """对照组：同样的话写进「」里，报的是同一条 error——两者不该有不同待遇。
-
-    与上一条成对。只验「裸行也要拦」会把实现写成「裸行一律报错」，
-    补上「」就通过的行反倒过不去。
-    """
-    import json
-
-    page = tmp_path / "pages" / "P01"
-    page.mkdir(parents=True)
-    (page / "spec.md").write_text(
-        "# 页面规格单｜P01\n\n## 上图文字\n"
-        "- 主标题：「黄叶先别急着浇水」\n"
-        "- 底部小字：「这是全网最好的收纳方法」\n",
-        encoding="utf-8",
-    )
-    r = run_script("check_copy.py", "--spec-dir", str(tmp_path / "pages"), "--commercial")
-    data = json.loads(r.stdout)
-    kinds = {i["type"]: i["level"] for i in data["issues"]}
-
-    assert "text-unmarked" not in kinds
-    assert kinds.get("text-absolute") == "error"
-    assert r.returncode == 1
-
-
 # ────── 双源比对误拦（2026-12-07 修）：6 个 error 里 4 个是排版差异 ──────
 
 
@@ -660,3 +605,222 @@ def test_render_writes_log_entry(run_script, tmp_path):
                "--see", "yes", env={"IMAGE_PASSAGE_WORKDIR": str(tmp_path)})
     log = _state(project).get("log") or []
     assert any("render" in e.get("event", "") for e in log)
+
+
+# ─────────────────── 问题 8：new 提前铺空壳，进度信号失真 ───────────────────
+#
+# 2026-12-08 修。`new` 原来把 copy.md / style-lock.md 一起铺成空模板，
+# 于是「文件存在」不再等于「这一步做了」——后续会话看见 copy.md，
+# 会把「模板在这」读成「文案已写」，跳过整个文案环节。
+#
+# 改法：new 只铺 plan.md、inputs.md、state.json；其余用 doc 到那一步再铺。
+
+
+def test_new_does_not_precreate_later_files(run_script, tmp_path):
+    project = _make_project(run_script, tmp_path)
+    assert (project / "plan.md").is_file()
+    assert (project / "inputs.md").is_file()
+    assert (project / "state.json").is_file()
+    for later in ("copy.md", "style-lock.md"):
+        assert not (project / later).exists(), f"new 不该提前铺 {later}（会被读成这一步已做）"
+
+
+def test_doc_creates_template_on_demand(run_script, tmp_path):
+    project = _make_project(run_script, tmp_path)
+    r = run_script("workspace.py", "doc", "demo", "copy", env={"IMAGE_PASSAGE_WORKDIR": str(tmp_path)})
+    assert r.returncode == 0, r.stderr
+    text = (project / "copy.md").read_text(encoding="utf-8")
+    assert "## 承诺" in text, "铺出来的应是当前模板，不是空文件"
+    assert "{{PROJECT}}" not in text, "占位符要替换掉，否则后面 check_copy 会判成未填写"
+
+
+def test_doc_refuses_to_clobber_filled_file(run_script, tmp_path):
+    """已存在的文件不许被覆盖——那等于把用户写好的文案清空。"""
+    project = _make_project(run_script, tmp_path)
+    run_script("workspace.py", "doc", "demo", "copy", env={"IMAGE_PASSAGE_WORKDIR": str(tmp_path)})
+    (project / "copy.md").write_text("# 已经写好的文案\n", encoding="utf-8")
+
+    r = run_script("workspace.py", "doc", "demo", "copy", env={"IMAGE_PASSAGE_WORKDIR": str(tmp_path)})
+    assert r.returncode == 1
+    assert (project / "copy.md").read_text(encoding="utf-8") == "# 已经写好的文案\n"
+
+    r = run_script("workspace.py", "doc", "demo", "copy", "--force",
+                   env={"IMAGE_PASSAGE_WORKDIR": str(tmp_path)})
+    assert r.returncode == 0, r.stderr
+    assert "## 承诺" in (project / "copy.md").read_text(encoding="utf-8")
+
+
+def test_doc_rejects_unknown_template(run_script, tmp_path):
+    _make_project(run_script, tmp_path)
+    r = run_script("workspace.py", "doc", "demo", "foo", env={"IMAGE_PASSAGE_WORKDIR": str(tmp_path)})
+    assert r.returncode == 1
+    assert "copy" in r.stderr, "报错要列出可用模板名，否则用户只能去翻代码"
+
+
+# ─────────────────── 问题 9：封面「第一视角」没有留痕 ───────────────────
+#
+# 2026-12-08 修。三问原来写在 templates/qa.md 的 HTML 注释里，
+# 而 qa_evidence() 解析前会先把注释整段删掉——规则写了，没有一步读它。
+# 现在三问是真实字段，gate 对 P01 校验「在不在、有没有实质内容」。
+#
+# 只验存在性，不验对错：判「抓不抓眼」没有可复核依据。
+
+
+def _visual_project(run_script, tmp_path, pages: int = 1):
+    """建一个 qa_mode=visual、可以直接过 gate 的项目骨架。"""
+    project = _make_project(run_script, tmp_path, pages=pages)
+    env = {"IMAGE_PASSAGE_WORKDIR": str(tmp_path)}
+    run_script("workspace.py", "render", "demo", "--mode", "native", "--generate", "yes",
+               "--see", "yes", env=env)
+    (project / "final").mkdir(exist_ok=True)
+    for i in range(1, pages + 1):
+        page = f"P{i:02d}"
+        _put_png(project / "final" / f"{page}.png")
+    return project
+
+
+def _adopt_visual(run_script, tmp_path, page: str, qa_body: str):
+    project = tmp_path / "demo"
+    page_dir = project / "pages" / page
+    page_dir.mkdir(parents=True, exist_ok=True)
+    _put_png(page_dir / "v1.png")
+    (page_dir / "qa.md").write_text(qa_body, encoding="utf-8")
+    env = {"IMAGE_PASSAGE_WORKDIR": str(tmp_path)}
+    return run_script("workspace.py", "adopt", "demo", page, "v1", "--qa", "pass", env=env)
+
+
+def test_gate_blocks_cover_without_first_look(run_script, tmp_path):
+    """封面只有「看图：是」，没有第一视角三行 → 拦。"""
+    _visual_project(run_script, tmp_path)
+    _adopt_visual(run_script, tmp_path, "P01",
+                  "## v1 · 2026-01-01 10:00\n- 检查方式：visual\n"
+                  "- 看图：是｜整页 1 张，标题正文页码均可辨认\n- 结论：通过\n")
+    r = run_script("workspace.py", "gate", "demo", env={"IMAGE_PASSAGE_WORKDIR": str(tmp_path)})
+    assert r.returncode == 1
+    assert "第一视角" in r.stdout
+
+
+def test_gate_blocks_cover_with_placeholder_first_look(run_script, tmp_path):
+    """三行都在但只写「未填」/「通过」→ 仍然拦（这是「填了字段」而不是「看过」）。"""
+    _visual_project(run_script, tmp_path)
+    _adopt_visual(run_script, tmp_path, "P01",
+                  "## v1 · 2026-01-01 10:00\n- 检查方式：visual\n"
+                  "- 看图：是｜整页 1 张，标题正文页码均可辨认\n"
+                  "- 第一视角：缩略图 3 秒｜未填\n"
+                  "- 第一视角：抓眼｜通过\n"
+                  "- 第一视角：代入｜未填\n- 结论：通过\n")
+    r = run_script("workspace.py", "gate", "demo", env={"IMAGE_PASSAGE_WORKDIR": str(tmp_path)})
+    assert r.returncode == 1
+    assert "没有实质内容" in r.stdout
+
+
+def test_gate_passes_cover_with_filled_first_look(run_script, tmp_path):
+    """三问都写实 → 放行；「代入」允许写「不适用」（封面无人物）。"""
+    _visual_project(run_script, tmp_path)
+    _adopt_visual(run_script, tmp_path, "P01",
+                  "## v1 · 2026-01-01 10:00\n- 检查方式：visual\n"
+                  "- 看图：是｜整页 1 张，标题正文页码均可辨认\n"
+                  "- 第一视角：缩略图 3 秒｜看懂｜3 步清掉重复照片，缩略图里没有糊掉的字\n"
+                  "- 第一视角：抓眼｜米白底近黑字，明暗差在缩略图成立，橙色只涂在「3 步」\n"
+                  "- 第一视角：代入｜不适用\n- 结论：通过\n")
+    r = run_script("workspace.py", "gate", "demo", env={"IMAGE_PASSAGE_WORKDIR": str(tmp_path)})
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_gate_does_not_require_first_look_on_inner_pages(run_script, tmp_path):
+    """内页不要求三问：只有封面是「点不点」的决策点，内页是「看不看下去」。"""
+    _visual_project(run_script, tmp_path, pages=2)
+    good = ("## v1 · 2026-01-01 10:00\n- 检查方式：visual\n"
+            "- 看图：是｜整页 1 张，标题正文页码均可辨认\n"
+            "- 第一视角：缩略图 3 秒｜看懂｜3 步清掉重复照片，缩略图里没有糊掉的字\n"
+            "- 第一视角：抓眼｜米白底近黑字，明暗差在缩略图成立，橙色只涂在「3 步」\n"
+            "- 第一视角：代入｜不适用\n- 结论：通过\n")
+    _adopt_visual(run_script, tmp_path, "P01", good)
+    _adopt_visual(run_script, tmp_path, "P02",
+                  "## v1 · 2026-01-01 10:00\n- 检查方式：visual\n"
+                  "- 看图：是｜第五张图，标题正文页码 2 / 2 均可辨认\n- 结论：通过\n")
+    r = run_script("workspace.py", "gate", "demo", env={"IMAGE_PASSAGE_WORKDIR": str(tmp_path)})
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+# ─────────────────── 问题 10：strip_watermark 就地运行会崩 ───────────────────
+#
+# 2026-12-08 加。不加 --out-dir 就地运行时，dst 就是 src 本身：
+#   - 未识别到角标的分支走 `shutil.copy2(src, src)` → Windows 上 PermissionError
+#     （源文件还被 PIL 打开着）
+#   - 处理成功的分支 `out.save(dst)` 覆盖同路径也一样有风险
+#
+# 这条最容易被踩到：**近白底探测不到角标**（V12 实测）正是 SKIP 分支，
+# 而「就地处理」是最自然的用法。当时没有任何测试覆盖这个脚本。
+#
+# 现在 SKIP 分支先 close 再判断是否真的需要复制，OK 分支走临时文件＋replace。
+
+
+def _png_with_corner(path, base, corner=None, texture=False):
+    """造一张带（或不带）右下角浅色角标的测试图。
+
+    角标必须**断续**：`find_corner` 要求一行里有 ≥3 段墨迹，
+    实心色块会被判成「地板亮带」而拒绝——这是设计如此，不是缺陷。
+    """
+    from PIL import Image, ImageDraw
+
+    img = Image.new("RGB", (1072, 1440), base)
+    dr = ImageDraw.Draw(img)
+    if texture:
+        for y in range(0, 1440, 3):
+            dr.line([(0, y), (1072, y)], fill=tuple(max(0, v - 4) for v in base))
+    if corner:
+        for ry in (1370, 1400):
+            x = 1072 - 180
+            for k in range(8):
+                dr.line([(x + k * 22, ry), (x + k * 22 + 12, ry)], fill=corner, width=9)
+    img.save(path)
+    return path
+
+
+def test_strip_watermark_inplace_does_not_crash_when_corner_missing(run_script, tmp_path):
+    """近白底、探测不到角标、就地运行 → SKIP，不能崩。"""
+    src = _png_with_corner(tmp_path / "near_white.png", (247, 247, 247))
+    r = run_script("strip_watermark.py", str(src))
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "SKIP" in r.stdout
+    assert "PermissionError" not in r.stderr
+    from PIL import Image
+
+    with Image.open(src) as img:
+        assert img.size == (1072, 1440), "原图必须原样保留"
+
+
+def test_strip_watermark_inplace_band_writes_pagenum(run_script, tmp_path):
+    """纸纹底 + band + 就地运行 → 出图、写页码，尺寸不变。"""
+    src = _png_with_corner(tmp_path / "paper.png", (228, 220, 202), (252, 252, 252), texture=True)
+    r = run_script("strip_watermark.py", str(src), "--mode", "band",
+                   "--start", "2", "--total", "5")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "OK" in r.stdout and "页码 2 / 5" in r.stdout
+    from PIL import Image
+
+    with Image.open(src) as img:
+        assert img.size == (1072, 1440)
+
+
+def test_strip_watermark_inplace_fill_keeps_size(run_script, tmp_path):
+    """纯平底 + fill + 就地运行 → 出图，尺寸不变。"""
+    src = _png_with_corner(tmp_path / "card.png", (225, 225, 228), (252, 252, 252))
+    r = run_script("strip_watermark.py", str(src), "--mode", "fill")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "OK" in r.stdout
+    from PIL import Image
+
+    with Image.open(src) as img:
+        assert img.size == (1072, 1440)
+
+
+def test_strip_watermark_dry_run_does_not_touch_file(run_script, tmp_path):
+    """`--dry-run` 只看不写：文件字节必须一模一样。"""
+    src = _png_with_corner(tmp_path / "card.png", (225, 225, 228), (252, 252, 252))
+    before = src.read_bytes()
+    r = run_script("strip_watermark.py", str(src), "--dry-run")
+    assert r.returncode == 0, r.stderr
+    assert "角标" in r.stdout
+    assert src.read_bytes() == before

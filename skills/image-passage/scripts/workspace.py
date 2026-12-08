@@ -3,6 +3,10 @@
 
     python3 workspace.py init                     # 建立 image-passage-work/ 和 profile.md
     python3 workspace.py new <项目名> [--platform xiaohongshu|wechat-tietu|both]
+                                                  # 只铺 plan.md、inputs.md、state.json
+    python3 workspace.py doc <项目名> copy|style-lock|character|note-brief
+                                                  # 按需铺其余模板：到那一步再铺，
+                                                  # 不提前建空壳（空壳会被读成「这步已做」）
     python3 workspace.py page <项目名> P03 [--allow-no-brief]
                                                   # 建页前检查：参照项目必须已有填完的
                                                   # note-brief.md，否则拒绝（见 references/note-brief.md）
@@ -125,6 +129,16 @@ def project_dir(name: str) -> Path:
     return path
 
 
+# 可以按需铺的项目文件（workspace.py doc <项目> <键>）。模板名 → 目标文件名。
+# plan.md / inputs.md 由 new 直接铺，不在此表：它们在第一步就要用。
+DOC_TEMPLATES = {
+    "copy": "copy.md",
+    "style-lock": "style-lock.md",
+    "character": "character.md",
+    "note-brief": "note-brief.md",
+}
+
+
 def cmd_init(args: argparse.Namespace) -> None:
     wd = workdir()
     for sub in ["_assets/characters", "_assets/style-refs", "_assets/library"]:
@@ -150,7 +164,9 @@ def cmd_new(args: argparse.Namespace) -> None:
     for sub in ["inputs", "pages", "final"]:
         (project / sub).mkdir(parents=True, exist_ok=True)
     values = dict(PROJECT=name, DATE=now()[:10], PLATFORM=args.platform)
-    for tpl in ["plan.md", "inputs.md", "copy.md", "style-lock.md"]:
+    # 只铺「第一步就要用」的两份。copy.md / style-lock.md 等文件等到真到那一步再铺——
+    # 提前铺空壳会让后续会话把「文件存在」读成「这一步已做」（用 workspace.py doc 按需铺）。
+    for tpl in ["plan.md", "inputs.md"]:
         target = project / tpl
         if not target.exists() or args.force:
             target.write_text(fill((TEMPLATES_DIR / tpl).read_text(encoding="utf-8"), **values), encoding="utf-8")
@@ -162,10 +178,41 @@ def cmd_new(args: argparse.Namespace) -> None:
         state["config"]["pages_total"] = int(pages)
     write_state(project, state, "项目创建")
     print(f"已创建项目：{project}")
+    print("已铺：plan.md、inputs.md")
+    print("其余文件到那一步再铺，不要提前建空壳：")
+    print(f"  python3 scripts/workspace.py doc {name} copy        # 写文案时")
+    print(f"  python3 scripts/workspace.py doc {name} style-lock  # P1 确认、锁风格时")
     if not pages:
         print("页数：未设置。策划定了页数后写一次："
               f"python3 scripts/workspace.py state {name} config.pages_total <页数>"
               "（也可以在新建时用 --pages N 直接给定）")
+
+
+def cmd_doc(args: argparse.Namespace) -> None:
+    """按需铺一份文件模板。
+
+    `new` 只建 plan.md 与 inputs.md；文案与风格锁等到真到那一步再铺。
+    这样「文件在不在」才能当作「这一步做没做」的进度信号——
+    提前铺空壳的后果是后面的会话看见 `copy.md` 就当成文案已写，跳过整个文案环节。
+    """
+    project = project_dir(args.name)
+    tpl = DOC_TEMPLATES.get(args.template)
+    if tpl is None:
+        die(f"不支持的模板：{args.template}（可选：{'、'.join(DOC_TEMPLATES)}）")
+    target = project / tpl
+    if target.exists() and not args.force:
+        die(f"{tpl} 已存在：{target}"
+            "（要重新铺一份空模板加 --force，会覆盖现有内容；只想看进度用 status）")
+    state = read_state(project)
+    values = dict(PROJECT=state.get("project") or project.name,
+                  DATE=now()[:10], PLATFORM=state.get("platform") or "xiaohongshu")
+    target.write_text(fill((TEMPLATES_DIR / tpl).read_text(encoding="utf-8"), **values), encoding="utf-8")
+    print(f"已铺：{target}")
+    if tpl == "copy.md":
+        print("填完跑：python3 scripts/check_copy.py "
+              f"{target} --plan {project / 'plan.md'}")
+        print("承诺与标题另跑：python3 scripts/check_promise.py "
+              f"{target} --plan {project / 'plan.md'} --spec {project / 'pages' / 'P01' / 'spec.md'}")
 
 
 BRIEF_OPEN_VERDICTS = ("viral", "forced")   # 闸门放行、真的会拆出页序，也就必须有 brief
@@ -653,9 +700,14 @@ def cmd_status(args: argparse.Namespace) -> None:
     extra_final = sorted(p.stem for p in (project / "final").glob("P*.png") if p.stem not in expected)
     if extra_final:
         issues.append("final/ 中有策划之外的页：" + ", ".join(extra_final))
-    copy = (project / "copy.md").read_text(encoding="utf-8") if (project / "copy.md").exists() else ""
-    if "{{" in copy or not re.search(r"^## 标题\s*\n\s*\S", copy, re.M):
-        issues.append("copy.md 尚未填写标题")
+    copy_path = project / "copy.md"
+    if not copy_path.exists():
+        # 未创建与未填写是两件事：new 不再提前铺空壳，所以「不存在」只是还没到文案阶段
+        issues.append(f"copy.md 未创建（还没到文案阶段；铺模板用 workspace.py doc {state.get('project') or project.name} copy）")
+    else:
+        copy = copy_path.read_text(encoding="utf-8")
+        if "{{" in copy or not re.search(r"^## 标题\s*\n\s*\S", copy, re.M):
+            issues.append("copy.md 尚未填写标题")
     print(f"完成 {counts['done']} · 待处理 {counts['blocked']} · 未完成 {counts['todo']}")
     print(f"质检：visual {qa_counts['visual']} ｜ 仅脚本 {qa_counts['script']} ｜ "
           f"未看图 {qa_counts['unchecked']} ｜ 缺记录 {qa_counts['missing']}")
@@ -672,6 +724,10 @@ def cmd_status(args: argparse.Namespace) -> None:
 
 
 MANUAL_CHECK_HINT = "标题、正文逐字、序号、页码、多余文字"
+
+# 封面第一视角三问（promise-chain.md §三之二）。脚本只验在不在、有没有实质内容。
+FIRST_LOOK_FIELDS = ("缩略图 3 秒", "抓眼", "代入")
+FIRST_LOOK_PLACEHOLDER = {"未填", "仅封面需要", "通过", "还行", "无", "没看", "略"}
 
 
 def qa_evidence(page_dir: Path) -> tuple[bool, str]:
@@ -698,6 +754,42 @@ def qa_evidence(page_dir: Path) -> tuple[bool, str]:
             return False, "「看图：是」缺少看图返回描述"
         return True, ""
     return False, "qa.md 缺少「看图：」行"
+
+
+def first_look_evidence(page_dir: Path) -> tuple[bool, str]:
+    """封面 P01 的「第一视角」三问是否留下了实质记录。
+
+    这三问是主观判断（会不会点），脚本判不了对不对，只判「有没有真的看过」：
+    缺行、只写「未填 / 通过 / 还行 / 无」，或不足 6 个字，都按没看过处理。
+    「代入」允许写「不适用」（封面无人物）。规则见 promise-chain.md §三之二。
+
+    为什么要单独卡这道：2026-12-07 版把这三问写在 templates/qa.md 的 HTML 注释里，
+    而本文件解析 qa.md 时会先把注释整段删掉——规则写了却没有一步读它。
+    """
+    path = page_dir / "qa.md"
+    if not path.is_file():
+        return False, "缺少 qa.md"
+    text = re.sub(r"(?s)<!--.*?-->", "", path.read_text(encoding="utf-8"))
+    got: dict[str, str] = {}
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line.startswith("- 第一视角："):
+            continue
+        parts = re.split(r"[｜|]", line[len("- 第一视角："):], maxsplit=1)
+        if len(parts) < 2:
+            continue
+        got[parts[0].strip()] = parts[1].strip()
+    missing = [f for f in FIRST_LOOK_FIELDS if not got.get(f)]
+    if missing:
+        return False, f"封面缺「第一视角：{' / '.join(missing)}」（promise-chain.md §三之二）"
+    for field in ("缩略图 3 秒", "抓眼"):
+        value = got[field]
+        if value in FIRST_LOOK_PLACEHOLDER or len(value) < 6:
+            return False, f"「第一视角：{field}」没有实质内容（只写了「{value}」）"
+    other = got["代入"]
+    if other != "不适用" and (other in FIRST_LOOK_PLACEHOLDER or len(other) < 6):
+        return False, f"「第一视角：代入」没有实质内容（只写了「{other}」）"
+    return True, ""
 
 
 def cmd_gate(args: argparse.Namespace) -> None:
@@ -755,6 +847,16 @@ def cmd_gate(args: argparse.Namespace) -> None:
                 ok, why = qa_evidence(project / "pages" / page)
                 if ok:
                     stats["visual"] += 1
+                    # 封面还要额外留下第一视角三问（promise-chain.md §三之二）
+                    if page == "P01":
+                        look_ok, look_why = first_look_evidence(project / "pages" / page)
+                        if not look_ok:
+                            message = f"{page} 封面缺第一眼记录：{look_why}"
+                            if legacy:
+                                warnings.append(message)
+                            else:
+                                errors.append(message)
+                            need_manual.append(page)
                 else:
                     message = f"{page} 标为 pass，但质检记录不成立：{why}"
                     if legacy:
@@ -819,6 +921,10 @@ def main() -> None:
     p.add_argument("--platform", default="xiaohongshu", choices=["xiaohongshu", "wechat-tietu", "both"])
     p.add_argument("--pages", type=int, help="策划页数；已知就直接记下，省掉后面 state config.pages_total")
     p.add_argument("--force", action="store_true"); p.set_defaults(func=cmd_new)
+    p = sub.add_parser("doc", help="按需铺一份文件模板（copy / style-lock / character / note-brief）")
+    p.add_argument("name"); p.add_argument("template")
+    p.add_argument("--force", action="store_true", help="已存在也重新铺一份空的（会覆盖现有内容）")
+    p.set_defaults(func=cmd_doc)
     p = sub.add_parser("page"); p.add_argument("name"); p.add_argument("page")
     p.add_argument("--allow-no-brief", action="store_true",
                    help="参照项目缺 note-brief.md 或仍有 TODO 时仍建页；会在 state 日志里留下标记")

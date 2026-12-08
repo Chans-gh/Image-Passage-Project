@@ -247,8 +247,13 @@ def process(src: Path, out_dir: Path, ratio: tuple[int, int] | None, margin: int
     img = Image.open(src)
     box = find_corner(img)
     if box is None:
+        # 未识别到角标时原样输出。就地运行时 dst 就是 src 本身，
+        # 此时**不能** copy2——Windows 上会因源文件被 PIL 打开而 PermissionError，
+        # 而「近白底探测不到」恰恰是最常见的情况（2026-12-08 实测）。
+        img.close()
         dst = out_dir / src.name
-        shutil.copy2(src, dst)
+        if dst.resolve() != src.resolve():
+            shutil.copy2(src, dst)
         return f"SKIP（未识别到角标，原样输出） {src.name}"
 
     x0, y0, x1, y1 = box
@@ -290,7 +295,15 @@ def process(src: Path, out_dir: Path, ratio: tuple[int, int] | None, margin: int
         detail += "，并裁到目标比例"
 
     dst = out_dir / (src.stem + ".png")
-    out.save(dst)
+    if dst.resolve() == src.resolve():
+        # 就地覆盖时同理：先写临时文件，关掉源文件句柄再替换，
+        # 否则 Windows 上会 PermissionError（同 SKIP 分支）。
+        tmp = dst.with_name(dst.stem + ".tmp.png")
+        out.save(tmp)
+        img.close()
+        tmp.replace(dst)
+    else:
+        out.save(dst)
     return f"OK {detail} → {dst.name}（{out.size[0]}×{out.size[1]}）"
 
 

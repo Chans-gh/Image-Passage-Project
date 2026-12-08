@@ -12,6 +12,7 @@ image-passage-work/
 __pycache__/
 node_modules/
 .DS_Store
+.pytest_cache/
 
 # 开发期调试产物（scripts/_trace.py 生成，不进版本库）
 _trace/

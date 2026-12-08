@@ -15,7 +15,7 @@ compatibility: >-
   tesseract with chi_sim (OCR), an OpenAI-compatible
   image or transcription API configured in .env.
 metadata:
-  version: "0.9.2"
+  version: "0.8.0"
   repository: "https://github.com/chans-gh/Image-Passage-IP"
   language: "zh-CN"
 title: "图文策划与出图"
@@ -39,7 +39,7 @@ read_when:
 任何配置、授权和用户要求都不能覆盖：
 
 1. **不虚构**来源、亲测、经历、数据、官方结论、评论和用户反馈。明确标注的示例可以用，但不能改称真实证据。
-2. **如实报告**：不把未完成说成已完成；免确认授权不说成用户看图确认过；无法检查的页写「未经视觉检查」；**没有看图证据不得写「通过」**——`qa.md` 缺「看图：是｜<看到什么>」时，`pass` 不成立。
+2. **如实报告**：不把未完成说成已完成；免确认授权不说成用户看图确认过；无法检查的页写「未经视觉检查」；**没有看图证据不得写「通过」**——`qa.md` 缺「看图：是｜<看到什么>」时，`pass` 不成立；封面 P01 还要有三行「第一视角」（缩略图 3 秒 / 抓眼 / 代入），只写「未填」「通过」不算看过，`gate` 会拦。
 3. **素材保真**：真实截图和照片的关键文字、数值、状态不被改变；需要保真的素材以**参考图**方式交给生图模型，并明确要求原样嵌入、不重画。
 4. **一页一图**：每张正式图片只对应一页；不用多页拼版、合集裁切冒充单页。
 5. **信息隔离**：生成某一页时，只把这一页的规格单、风格锁和参考图交给出图环节。
@@ -66,9 +66,9 @@ read_when:
 | ③ 出图能力 | 判断能不能生图、能不能看图、能不能接收参考图，确定路线和质检方式 | `render-routing.md` | `env_check.py --can-generate … --can-see … --reference-support …` |
 | ④ 范围判断 | 完整套图 / 只策划 / 只文案 / 单页 / 修改 | `workflow.md` 第三节 | — |
 | ⑤ 价值与核实 | 场景、问题、核心观点；R、I；核实事实；横切属性。**有参照时先跑拆解骨架**，骨架跑完出 `note-brief.md` 并按六节填完（`build_brief.py` 只填能确定性推出的部分，其余留 TODO），**未填完不进 ⑥** | `content-templates.md` 第一、二节、`note-analysis.md`、`note-brief.md` | `build_brief.py`、`check_note_brief.py` |
-| ⑥ 策划与文字 | **有参照时先读 `note-brief.md`**：画面构成与画面锚点只从它来，`plan.md` 只管文案、版式关系与素材安排。选 T、F、H、V、视觉母题、C；每页 L、E；**先定一个主承诺**（`promise-chain.md`），再由它推开封面与标题：封面答三问（给谁／得到什么／凭什么信），标题分前中后三段；写 `plan.md` 与 `copy.md`（标题、正文、标签、首条评论）。**完整套图在此等待确认** | `content-templates.md`、`visual-system.md`、`copywriting.md`、**`promise-chain.md`**、`note-brief.md`、`workflow.md` 第五节 | `check_copy.py`、**`check_promise.py`**、`check_style_lock.py` |
-| ⑦ P1 与风格锁 | 生成封面；确认后写风格锁（13 项参数、描述版、精确版） | `page-generation.md`、`visual-system.md` 第五节 | `palette.py resolve` |
-| ⑧ 逐页生成 | 规格单 → 编译 → 生成 → 导入 → 质检 → 采用 / 阻塞 | `page-generation.md` 第六节 | `workspace.py page / import-image / adopt / block`、`call_image_api.py`、`check_copy.py --spec-dir` |
+| ⑥ 策划与文字 | **有参照时先读 `note-brief.md`**：画面构成与画面锚点只从它来，`plan.md` 只管文案、版式关系与素材安排。选 T、F、**H（按承诺类型选，`content-templates.md` §5.1）**、V、视觉母题、C；每页 L、E；**先定一个主承诺**（`promise-chain.md`），再由它推开封面与标题：封面答三问（给谁／得到什么／凭什么信），标题分前中后三段；**铺 `copy.md` 再写**（`workspace.py doc <项目> copy`）：标题、正文、标签、首条评论。**完整套图在此等待确认** | `content-templates.md`、`visual-system.md`、`copywriting.md`、**`promise-chain.md`**、`note-brief.md`、`workflow.md` 第五节 | `workspace.py doc`、`check_copy.py`、**`check_promise.py`**、`check_style_lock.py` |
+| ⑦ P1 与风格锁 | 生成封面；确认后**铺 `style-lock.md` 再写**（`workspace.py doc <项目> style-lock`）：13 项参数、描述版、精确版 | `page-generation.md`、`visual-system.md` 第五节 | `workspace.py doc`、`palette.py resolve` |
+| ⑧ 逐页生成 | 规格单（**含对象数量与载体**）→ 编译 → **查提示词** → 生成 → **按底面选模式处理角标** → 导入 → 质检 → 采用 / 阻塞。页码不画在图上：底部留 12% 安全带，由 `strip_watermark.py --mode band` 写进底栏 | `page-generation.md` 第二、三、六节、`prompt-recipes.md` §1.1／§1.2 | `workspace.py page / import-image / adopt / block`、`call_image_api.py`、`strip_watermark.py`、`check_prompt.py`、`check_copy.py --spec-dir` |
 | ⑨ 文案复核 | 按已采用的图核对文案；无矛盾则同步 | `copywriting.md` | `check_copy.py` |
 | ⑩ 复核交付 | 发布前清单；`workspace.py gate` 总检（未看图即不可交付）；交付报告写明质检方式。**交付形态：四项（标题／正文含标签／图片顺序／首条评论）在对话里给全文，只给文件路径算未交付**；用户要 Word 时再导出 `.docx`（四项＋`final/` 图），用宿主文档能力，不加脚本依赖 | `qa-checklist.md` 第 I、J 节、`workflow.md` 第七节 | `workspace.py gate`、`status` |
 | ⑪ 存为默认 | 问一次是否把本次选择存进 profile | `onboarding.md` 第四节 | — |
@@ -157,7 +157,7 @@ image-passage-work/<项目名>/
 | 脚本 | 作用 |
 |---|---|
 | `env_check.py` | 环境能力检查，给出路线和质检方式建议；`--scenario wechat-ref\|xhs-cdp` 逐项报出前置条件缺哪一项（`checks.prerequisites`），登录态等查不了的标「需人工确认」 |
-| `workspace.py` | `init` / `new` / `prereq` / `render` / `page` / `import-image` / `adopt` / `block` / `state` / `status` / `list`（`state` 写 `state.json` 的字段并同步 `updated` 与 `log`；`render` 一次写全渲染路线并按能力推 `qa_mode`；`prereq` 登记前置条件清单，`status` / `gate` 把未确认项报成阻塞） |
+| `workspace.py` | `init` / `new` / `doc` / `prereq` / `render` / `page` / `import-image` / `adopt` / `block` / `state` / `status` / `list`（`new` **只铺 `plan.md`、`inputs.md`、`state.json`**，其余模板用 `doc <项目> copy\|style-lock\|character\|note-brief` 到那一步再铺——提前建空壳会被后续会话读成「这一步已做」；`state` 写 `state.json` 的字段并同步 `updated` 与 `log`；`render` 一次写全渲染路线并按能力推 `qa_mode`；`prereq` 登记前置条件清单，`status` / `gate` 把未确认项报成阻塞） |
 | `extract_input.py` | `doc`（pdf、docx、pptx、xlsx、csv、html…）/ `frames` / `audio` / `transcribe` |
 | `fetch_xhs.py` | 小红书取数。默认**只解析短链**拿 noteId 与 `xsec_token`，不请求笔记页；加 `--allow-page-channel` 才取内页图（用户须点名了这条链接） |
 | `fetch_wechat.py` | 微信图文取数：标题、正文、页数、内页图、话题。不带 Cookie；互动数不在范围内（微信不下发） |
@@ -166,11 +166,12 @@ image-passage-work/<项目名>/
 | `palette.py` | 颜色名 → HEX（`resolve` / `list`） |
 | `call_image_api.py` | 调用图片 API（文生图 / 参考图编辑），适配为 3:4；`--dry-run` 预览请求 |
 | `image_tools.py` | `fit` 适配画幅 / `mask` 遮挡隐私 / `sheet` 预览拼图 / `info` |
-| `strip_watermark.py` | 处理生图工具烧在右下角的「AI生成」角标。`--mode band`（默认，底栏覆盖＋可选页码）是实拍图唯一推荐；`fill` 只适合纯色底；`texture` 仅限弱纹理。`--dry-run` 先看探测位置，`--band-top` 让同套图底栏等高。规则见 `page-generation.md` §3.1 |
+| `strip_watermark.py` | 处理生图工具烧在右下角的「AI生成」角标，**同时负责写页码**。模式按底面选，不是按轻重：纯平色底用 `fill`、纸纹／材质底用 `band`、近白底可能两者都失效。**选错只能重出图**（`fill` 抹掉角标后 `band` 再也探测不到）。报「未识别到角标」只是探测没命中，必须放大人工确认，不能当通过。页码用 `--mode band --start N --total M` 写进底栏；`--band-top` 让同套图底栏等高。规则见 `page-generation.md` §3.1／§3.2 |
 | `ocr_check.py` | OCR 核对图上文字与规格单（需要 tesseract＋chi_sim） |
 | `check_copy.py` | 发布文案检查（标题、字数档、标签、首条评论、封面文案、合规词）；`--plan` / `--spec-dir` 检查逐页图上文字；`--count` 统计字数 |
-| `check_promise.py` | **承诺链检查（封面与标题强制，正文只建议）**。查主承诺是否写了、封面三问与 P01 四字段是否齐、标题前中后三段是否齐且中段有实词、封面有人物时表情与情绪基调是否写了；正文只提醒（承诺词有没有呼应、首句有没有接住）。旧版模板降级为提醒，`--strict` 升 error。**通过只说明结构完整，不等于封面抓眼——那三项只能看图** |
+| `check_promise.py` | **承诺链检查（封面与标题强制，正文只建议）**。查主承诺是否写了、封面三问与 P01 四字段是否齐、标题前中后三段是否齐且中段有实词、**后段有没有在复述中段**、封面有人物时表情与情绪基调是否写了（**只写「微笑」「自然」这类词按 flat 报错**）、**钩子是否落在承诺类型的常用集合里**（只提醒）；正文只提醒（承诺词有没有呼应、首句有没有接住）。旧版模板降级为提醒，`--strict` 升 error。**通过只说明结构完整，不等于封面抓眼——抓不抓眼只能看图，且要在 `qa.md` 留下「第一视角」三行**（`workspace.py gate` 校验，见 `promise-chain.md` §三之二） |
 | `check_style_lock.py` | 风格锁检查（**出图前的前置条件，刻意不并入 `gate`**）。查描述版是否仍是模板占位句、字数是否 80～160、读不读得出底色与密度、13 项参数是否填满、第 4 与第 7 项合计是否够 4 类可视化元素、精确版 HEX 格式。**「没填」用与 `templates/style-lock.md` 逐字比对判定**，不靠猜占位符；第 13 项是通用文字规范，与模板一致算正确填写。带 `--plan` 时把「参照视觉基调」「承接与放弃」原文贴出来供人工对照，不做语义判断 |
+| `check_prompt.py` | 提示词检查（**编译出 `prompt.md` 之后、出图之前**）。只查一件事：**声明了序号角标却没写角标里放什么**（`badge-no-content`）。实测这种提示词会让模型自己编词（「先一」「再一」）或把整句正文塞进色块，块宽随之参差。判据是**全文**——序号值写在第 3、5 层也算写了（真实提示词就是这样）。默认只提醒，`--strict` 升 error。**不查块宽**，理由见脚本内注释 |
 | `check_wechat_ref.py` | 微信参照笔记记录检查（必填字段、链接与作者口径、互动数口径、页序完整性）；不抓页面、不读截图 |
 | `check_note_record.py` | 笔记契约检查（枚举、媒体表一致性、互动精度与来源、清洗残留、平台特定规则）。页面通道记录还查 `authorized_by` 是否 `user_link`、`notes` 是否写明来源通道、有没有包装成「公开数据」、有没有搜索词；跨平台共用，不抓取 |
 | `check_viral.py` | **爆款判定（拆解前的闸门）**。按 T1 浏览量 → T2 CES → T3 同批相对 → T4 不可判定 逐级判；`--batch` 给同批记录以启用相对判定，`--force` 走用户强制拆解，`--md` 直接生成可粘贴的「爆款判定」小节。退出码 0 表示闸门放行、1 表示关闭。CES = 赞×1＋藏×1＋评×4＋转×4，`关注×8` 因平台不下发而剔除。阈值读 `assets/viral-thresholds.json` |
@@ -218,7 +219,7 @@ manifest.json  本次追踪索引
 | `references/content-templates.md` | 选 D、R、I、T、F、H，安排页面角色 |
 | `references/visual-system.md` | 选 V、L、C、E；写风格锁；配色字体；素材保真 |
 | `references/copywriting.md` | 写标题、正文、标签、首条评论；合规 |
-| `references/promise-chain.md` | **写封面与标题前读**：一个主承诺、五处承接；封面 3 秒三问与人物表现力、标题前中后三段；哪些项脚本能查、哪些只能看图 |
+| `references/promise-chain.md` | **写封面与标题前读**：一个主承诺、五处承接；封面 3 秒三问、第一眼（缩略图与色彩四项）、人物表现力与强度、标题前中后三段；哪些项脚本能查、哪些只能看图，以及看图必须留下的三行记录 |
 | `references/page-generation.md` | 出图前；每页的流水线；修改与失败处理 |
 | `references/render-routing.md` | 判断路线；配置 `.env`；参考图门槛 |
 | `references/prompt-recipes.md` | native / api 写提示词 |

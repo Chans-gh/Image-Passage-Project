@@ -15,12 +15,16 @@
 | cover-fields | error | 封面三问或承诺字段缺 |
 | title-segments | error | 标题前/中/后三段不齐 |
 | title-density | error | 标题中段几乎没有实词 |
-| persona-flat | error | 封面有人物，但表情或情绪基调没写 |
+| title-back-repeat | warning | 后段在复述中段（覆盖率 ≥65% 且无推进词，见 `back_is_repeat`） |
+| persona-flat | error | 封面有人物，但表情或情绪基调没写，或只写了「微笑」「开心」这类词 |
 | persona-conflict | warning | 既写「不出现」又填了人物字段 |
 | promise-mismatch | error | 封面主承诺与 copy.md 主承诺词面几乎无重合（<25%） |
 | promise-weak | warning | 词面重合偏低（25%~50%），需人工确认是不是同一件事 |
 | promise-orphan | warning | 承诺关键词在正文一个都没命中 |
 | body-no-bridge | warning | 正文首句没接住承诺 |
+| type-missing | warning | 承诺类型未填 |
+| hook-missing | warning | 标题没写 H 编号 |
+| hook-mismatch | warning | 钩子不在该承诺类型的常用集合里 |
 | legacy-template | warning | copy.md 没有「承诺」节（旧版模板）；--strict 时升 error |
 
 **主承诺比对是词面方法，不是语义判断，所以分三档而不是一刀切。**
@@ -29,7 +33,9 @@
 不同切入点」混在一起，词面分不开，机器不该替人下这个结论。详见 `judge_promise`。
 
 **「填了字段」不等于「封面达标」。** 本脚本不判抓眼、不判感染力、不判「3 秒看得懂」——
-那三项只能看图，见 promise-chain.md §五。检查通过只说明结构完整。
+那三项只能看图，见 promise-chain.md §五。但「只能人看」不等于「不用留痕」：封面 P01
+必须在 qa.md 留下「第一视角」三行，由 `workspace.py gate` 校验在不在（promise-chain.md §三之二）。
+检查通过只说明结构完整。
 
 只依赖标准库。退出码：有 error 时为 1。
 """
@@ -55,6 +61,46 @@ BRIDGE_WORDS = (
 
 # 封面人物写「不出现」的写法：出现即视为声明没有人
 PERSON_NONE_MARK = "不出现"
+
+# 承诺类型 → 该类型常用的钩子（content-templates.md §5.1）。
+# 钩子是承诺的开口方式：结果只能靠「展示」或「对比」看见，方法要靠「条数」或「卡点」开口。
+# 不在这张表里的钩子不是错的，但属于「侧切」，见 HOOK_SIDE。
+PROMISE_HOOKS = {
+    "结果": ("H01", "H06"),
+    "方法": ("H05", "H02"),
+    "判断": ("H08", "H06", "H13"),
+    "资源": ("H09", "H05"),
+    "情绪": ("H12", "H03", "H02"),
+}
+
+# 侧切钩子：钩的是入口而不是承诺本身，任何承诺类型都可以用，但要说明怎么走到主承诺。
+HOOK_SIDE = frozenset({"H04", "H07", "H10", "H11", "H14", "H15"})
+
+# 只写这些词按「没指定表情」处理（promise-chain.md §三之一「强度」）。
+# 理由：这些词在生成时都会被画成同一种标准笑脸/标准表情，等于没写；
+# 而「开心地大笑，眼睛眯成一条缝」这种带具体状态的要放行，所以只在整串等于这些词时判 flat。
+PERSONA_FLAT_WORDS = {
+    "微笑", "笑着", "笑容", "笑脸", "开心", "高兴", "快乐", "愉快", "愉悦",
+    "自然", "亲切", "温和", "温柔", "友善", "淡定", "平静", "轻松", "认真", "专注",
+}
+PERSONA_FLAT_PREFIX = ("很", "非常", "比较", "有点", "略微", "些许", "淡淡的", "淡淡")
+
+
+def persona_is_flat(value: str) -> bool:
+    """整串只是「微笑」「很开心」这类词时返回 True。带具体状态描述的不算。"""
+    s = re.sub(r"[\s。，、；：！？·…—\-~～\"'“”‘’()（）]", "", value)
+    changed = True
+    while changed and s:
+        changed = False
+        for prefix in PERSONA_FLAT_PREFIX:
+            if s.startswith(prefix) and len(s) > len(prefix):
+                s = s[len(prefix):]
+                changed = True
+        # 「很开心的」「认真地」这类只差一个助词的也算同一档；不剥「着」（「笑着」本身就是一个词）
+        if len(s) > 1 and s[-1] in "的地得":
+            s = s[:-1]
+            changed = True
+    return s in PERSONA_FLAT_WORDS
 
 
 def read_sections(text: str) -> dict:
@@ -143,6 +189,31 @@ def has_number(s: str) -> bool:
     return bool(re.search(r"\d|[一二三四五六七八九十百千两半]", s))
 
 
+def back_repeat_ratio(middle: str, back: str) -> float:
+    """后段的实词有多少已经被中段说过。用来抓「后段复述中段」。
+
+    **不能用 `promise_match`**：它对「一方包含另一方」直接返回 1.0，
+    而后段合法的写法恰恰是在中段基础上加一句——「三个动作」×「三个动作最关键的是第二个」
+    会被算成 1.0 而误拦。这里是单向覆盖率，分母取后段。
+
+    `back` 全无实词时返回 0.0（没什么可说可比的，不报）。
+    """
+    gb = solid_chars(back)
+    if not gb:
+        return 0.0
+    return len(gb & solid_chars(middle)) / len(gb)
+
+
+def back_is_repeat(middle: str, back: str) -> tuple[bool, float]:
+    """后段是否在复述中段。两个条件都满足才判复述（见 `BACK_REPEAT` 的说明）。"""
+    score = back_repeat_ratio(middle, back)
+    if score < BACK_REPEAT:
+        return False, score
+    if any(mark in back for mark in BACK_PUSH_MARKS):
+        return False, score
+    return True, score
+
+
 def promise_match(a: str, b: str) -> float:
     """两处承诺是不是同一件事，返回 0～1 的词面重合度。
 
@@ -185,6 +256,38 @@ def promise_match(a: str, b: str) -> float:
 # 调这两个数之前，先跑 `tests/test_promise_core.py` 的样本集，看误判落在哪一档。
 PROMISE_WEAK = 0.5     # 低于此给 warning：可能是同义改写，也可能真是两件事
 PROMISE_FAIL = 0.25    # 低于此给 error：词面几乎无重合，多半不是同一件事
+
+# 标题「后段复述中段」的判定（promise-chain.md §四之一）。
+#
+# **不能用 `promise_match`**：它对「一方包含另一方」直接返回 1.0，
+# 而后段合法的写法恰恰是「在中段基础上加一句」——「三个动作」×「三个动作最关键的是第二个」
+# 会被算成 1.0 而误拦。所以改成**单向覆盖率**：后段的实词有多少已经被中段说过了。
+#
+# 但只看覆盖率不够：复述 0.67～1.00 与合法的换说法 0.60 只差 0.07，单靠数值分不开。
+# 所以加第二个条件——**后段带推进标记就直接放行**。复述句不推进，自然不会有这些词。
+#
+#   复述   0.67  3步清掉重复照片 × 同义复述清掉重复照片   （无标记 → 报）
+#   复述   0.70  3步清掉重复照片 × 简单三步清掉重复照片   （无标记 → 报）
+#   合法   0.60  衣架只用挂的 × 内衣只挂不叠              （换说法，无标记，但覆盖率未到线）
+#   合法   0.43  三个动作 × 三个动作最关键的是第二个       （有「最」→ 放行）
+#   合法   0.14  3步清掉重复照片 × 但第二步才是关键        （有「但」→ 放行）
+#
+# 两个条件都要满足才报，所以误报率低；代价是**漏报率不低**（复述句里恰好带个「才」就放过了）。
+# 这是故意的：这一层只提醒，宁可漏，不可逼用户去改文案迁就检查器。
+BACK_REPEAT = 0.65
+
+# 后段的「推进标记」：出现任意一个就认为后段在往前推，不做复述判断。
+# 分三类，覆盖 §四之一 的三种合法写法：留一半（但／其实／真正／关键／才）、
+# 给门槛（适合／如果／要是／以上）、给下一步（先／再／照着／今晚／立刻）。
+#
+# **「就」不算标记**：它太常见，「这三步就能清掉重复照片」正是典型的复述句，
+# 列进来会把要抓的那一类全放过（实测过，收进去后复述检出率掉一半）。
+BACK_PUSH_MARKS = (
+    "但", "其实", "真正", "关键", "才", "反而", "却",
+    "适合", "如果", "要是", "以上", "除非", "只有",
+    "先", "再", "照着", "今晚", "现在", "立刻", "马上",
+    "最后", "第", "最", "别", "千万", "注意", "秘密", "不是", "不用",
+)
 
 
 def judge_promise(score: float) -> tuple[str, str]:
@@ -326,6 +429,11 @@ def check(copy_path: Path, plan_path: Path | None, spec_path: Path | None,
                     err("persona-flat", f"spec.md 人物 {f}",
                         f"封面出现人物但未写「{f}」；人物是第二套文案，"
                         "表情与情绪基调必须与主承诺一致（promise-chain.md §三之一）")
+                elif persona_is_flat(person[f]):
+                    err("persona-flat", f"spec.md 人物 {f}",
+                        f"「{person[f]}」不算指定了{f}：这类词生成时会画成同一种标准表情，"
+                        "等于没写。要写到能对上主承诺类型的程度，"
+                        "如「眉展开、嘴角上扬、看向成果物」（promise-chain.md §三之一「强度」）")
             if not person["视线"]:
                 warn("persona-flat", "spec.md 人物 视线",
                      "未写视线方向；看向镜头、看向标题、看向画面外，决定读者被拉进来还是被推开")
@@ -377,9 +485,40 @@ def check(copy_path: Path, plan_path: Path | None, spec_path: Path | None,
         if front and len(real_chars(front)) > 8:
             warn("title-front-long", "标题 前段",
                  f"前段 {len(real_chars(front))} 字，超过 8 字；划动阶段能读到的部分有限")
+        # 后段复述中段：同义重复占字不推进（promise-chain.md §四之一）
+        if middle and back:
+            repeated, score = back_is_repeat(middle, back)
+            if repeated:
+                warn("title-back-repeat", "标题 后段",
+                     f"后段「{back}」的实词有 {score:.0%} 是重复中段「{middle}」说过的，"
+                     "而且没有推进词；后段要再推一步——留一半（最关键那步留给正文）、"
+                     "给门槛（谁该看）、或给下一步（马上能做什么），见 promise-chain.md §四之一")
 
     if full and len(real_chars(full)) > 20:
         warn("title-long", "标题", f"标题 {len(real_chars(full))} 字，超过项目默认 20 字")
+
+    # ── 3.1 钩子是否落在承诺类型的集合里（只提醒）──
+    # 钩子是承诺的开口方式，选错不会写错字，但会让标题答的不是封面问的。
+    # 只提醒不拦：侧切钩子（HOOK_SIDE）合法也要放行，判「够不够强」无依据（§五 不做的事）。
+    if not legacy and promise_sec:
+        ptype = pick(read_kv(promise_sec), "承诺类型")
+        hook_raw = pick(tkv, "钩子")
+        m_hook = re.search(r"H\d{2}", hook_raw)
+        hook_code = m_hook.group(0) if m_hook else ""
+        if not ptype:
+            warn("type-missing", "承诺",
+                 "「承诺类型」未填；它同时决定钩子可选范围与承诺的强度上限（promise-chain.md §二）")
+        if not hook_code:
+            warn("hook-missing", "标题 钩子",
+                 "「钩子」没填 H 编号；写「痛点型」这类描述不算，钩子要对得上 "
+                 "content-templates.md 第五节，才能判断它和承诺类型是否匹配")
+        elif ptype:
+            kind = next((k for k in PROMISE_HOOKS if k in ptype), "")
+            if kind and hook_code not in PROMISE_HOOKS[kind] and hook_code not in HOOK_SIDE:
+                warn("hook-mismatch", "标题 钩子",
+                     f"承诺类型是「{kind}」，钩子 {hook_code} 不在该类型的常用集合里"
+                     f"（{'、'.join(PROMISE_HOOKS[kind])}）。钩子是承诺的开口方式，"
+                     "换一个匹配的，或说明这一侧进来怎么走到主承诺（content-templates.md §5.1）")
 
     # ── 4. 正文：承接与兑现（建议项）──
     # 正文节要先去注释再取首句：模板在「## 正文」下面自带一段说明性注释，不剥掉的话
@@ -446,7 +585,8 @@ def main() -> int:
             print(f"  [{tag}] {i['field']}：{i['detail']}")
         print(f"  错误 {r['errors']}，提醒 {r['warnings']}")
         if r["errors"] == 0 and r["warnings"] == 0:
-            print("  注：结构完整不等于封面达标；抓眼、感染力、3 秒可读仍需看图确认。")
+            print("  注：结构完整不等于封面达标；抓眼、感染力、3 秒可读仍需看图确认，"
+                  "并在 pages/P01/qa.md 留下「第一视角」三行（workspace.py gate 会校验）。")
 
     return 1 if r["errors"] else 0
 

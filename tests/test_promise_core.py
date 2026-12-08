@@ -354,3 +354,166 @@ def test_judge_promise_returns_reason_only_when_not_ok():
     assert level == "weak" and why
     level, why = judge_promise(0.1)
     assert level == "fail" and why
+
+
+# ─────────────────── 封面人物强度：写「微笑」不算填了表情 ───────────────────
+#
+# 2026-12-08 加。原来只要字段非空就过，而「微笑」「自然」在生成时会被画成
+# 同一种标准笑脸，等于没指定——实测封面人物就是这样失效的（promise-chain.md §三之一「强度」）。
+#
+# 这条检查的风险是**误杀合法写法**：写得太严会把「开心地大笑，眼睛眯成一条缝」
+# 也判 flat，用户只能去改文案迁就检查器。所以合法路径必须一起验。
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["微笑", "笑着", "笑容", "自然", "亲切", "专注", "很开心的", "淡淡的微笑", "认真地"],
+)
+def test_persona_flat_rejects_bare_words(value: str):
+    """整串只是这类词 → flat（这些词生成出来是同一张标准脸）。"""
+    from check_promise import persona_is_flat
+
+    assert persona_is_flat(value), f"「{value}」应当算没指定表情"
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "开心地大笑，眼睛眯成一条缝",
+        "眉展开、嘴角上扬、看向成果物",
+        "有点紧张，眉微皱",
+        "有点无奈地笑",
+        "笑得前仰后合，眼睛眯起",
+        "皱眉、嘴角下压、避开镜头",
+    ],
+)
+def test_persona_flat_allows_described_expressions(value: str):
+    """带具体状态描述 → 放行。误杀合法文案比漏提示更糟。"""
+    from check_promise import persona_is_flat
+
+    assert not persona_is_flat(value), f"「{value}」写了具体状态，不该判 flat"
+
+
+# ─────────────────── 钩子与承诺类型是否匹配 ───────────────────
+#
+# 2026-12-08 加。15 个钩子是并列选项，但钩子是主承诺的开口方式：
+# 「结果」只能靠展示或对比看见，「方法」要靠条数或卡点开口
+# （content-templates.md §5.1）。选错不会写错字，但会让标题答的不是封面问的。
+#
+# 只提醒不拦：侧切钩子（H04/H07/H10/H11/H14/H15）合法，判「够不够强」没有依据。
+
+
+def _write_copy(tmp_path, promise_type: str, hook: str):
+    path = tmp_path / "copy.md"
+    path.write_text(
+        "# 发布文案｜demo\n\n"
+        "## 承诺\n\n"
+        f"- 主承诺：{PROMISE}\n"
+        f"- 承诺类型：{promise_type}\n\n"
+        "## 标题\n\n"
+        "- 全文：相册爆满先别删！3 步清掉重复照片\n"
+        "- 前段：相册爆满先别删\n"
+        f"- 钩子：{hook}\n"
+        "- 中段：3 步清掉重复照片\n"
+        "- 后段：最后一步最省时间\n\n"
+        "## 正文\n\n"
+        "先说结论：清相册不用一张张看。第一步按时间分组，第二步用重复检测，第三步只留一张。\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+def _hook_issues(tmp_path, promise_type: str, hook: str) -> list:
+    from check_promise import check
+
+    return [i for i in check(_write_copy(tmp_path, promise_type, hook), None, None, False)["issues"]
+            if i["code"].startswith(("hook-", "type-"))]
+
+
+@pytest.mark.parametrize(
+    "promise_type,hook",
+    [
+        ("方法", "H05"), ("方法", "H02"),
+        ("结果", "H01"), ("结果", "H06"),
+        ("判断", "H08"), ("资源", "H09"), ("情绪", "H12"),
+    ],
+)
+def test_hook_matches_promise_type(tmp_path, promise_type: str, hook: str):
+    """承诺类型与钩子配套时不报——合法路径必须能过。"""
+    assert _hook_issues(tmp_path, promise_type, hook) == []
+
+
+@pytest.mark.parametrize("hook", ["H04", "H07", "H10", "H11", "H14", "H15"])
+def test_hook_side_entry_always_allowed(tmp_path, hook: str):
+    """侧切钩子任何承诺类型都放行：它钩的是入口而不是承诺本身。"""
+    assert _hook_issues(tmp_path, "方法", hook) == []
+
+
+def test_hook_mismatch_is_warning_not_error(tmp_path):
+    """不配套 → 只提醒，不拦交付（判「该用哪个」是设计判断，不是可复核结论）。"""
+    issues = _hook_issues(tmp_path, "方法", "H12")
+    assert len(issues) == 1, issues
+    assert issues[0]["code"] == "hook-mismatch"
+    assert issues[0]["level"] == "warning"
+
+
+def test_hook_missing_and_type_missing_are_reported(tmp_path):
+    """两个字段都空着 → 各报一条，不能静默放过（空着就永远匹配不上，也就永远不报警）。"""
+    codes = {i["code"] for i in _hook_issues(tmp_path, "", "")}
+    assert codes == {"type-missing", "hook-missing"}
+
+
+
+# ─────────────────── 标题后段：复述中段要抓，三种合法写法要放 ───────────────────
+#
+# 2026-12-08 加。原来只有一句否定式「后段不是把话说尽的总结句」——知道不许写什么，
+# 不等于知道该写什么，所以既写不出来也查不了（promise-chain.md §四之一 补了三种正面写法）。
+#
+# 这条检查的风险同样是误拦：后段合法写法就是「在中段基础上加一句」，
+# 用 promise_match 会因为「一方包含另一方」直接返回 1.0 而全判复述。
+# 所以改成「单向覆盖率 ≥ 阈值」＋「没有推进词」两个条件都满足才报。
+
+from check_promise import back_is_repeat, back_repeat_ratio  # noqa: E402
+
+
+@pytest.mark.parametrize(
+    "middle,back",
+    [
+        ("3步清掉重复照片", "清掉重复照片"),          # 覆盖率 1.00
+        ("3步清掉重复照片", "简单三步清掉重复照片"),  # 加了个形容词，仍是复述
+        ("3步清掉重复照片", "这三步就能清掉重复照片"),  # 「就」不算推进词
+    ],
+)
+def test_back_repeat_catches_restatement(middle: str, back: str):
+    """后段把中段又说一遍 → 判复述。"""
+    assert back_is_repeat(middle, back)[0], f"「{back}」应在复述「{middle}」"
+
+
+@pytest.mark.parametrize(
+    "middle,back",
+    [
+        ("3个动作", "三个动作最关键的是第二个"),        # 留一半
+        ("3步清掉重复照片", "但第二步才是关键"),        # 留一半
+        ("3步清掉重复照片", "最后一步最省时间"),        # 留一半
+        ("3步清掉重复照片", "适合存了1万张以上的"),      # 给门槛
+        ("3步清掉重复照片", "照着做今晚就能清完"),      # 给下一步
+        ("5件必买", "第2件我回购了三次"),               # 留一半
+        ("衣架只用挂的", "内衣只挂不叠"),                # 同义换说法
+    ],
+)
+def test_back_repeat_allows_push_forward(middle: str, back: str):
+    """三种合法后段都不能被判复述——误拦合法文案比漏提示更糟。"""
+    assert not back_is_repeat(middle, back)[0], f"「{back}」是在推进，不该判复述"
+
+
+def test_back_repeat_uses_one_way_coverage():
+    """覆盖率的分母是后段，不是两者并集。
+
+    用 promise_match 会因「一方包含另一方」返回 1.0，把「三个动作最关键的是第二个」
+    这种标准的「留一半」写法误判成复述。这条测试把这个坑钉住。
+    """
+    ratio = back_repeat_ratio("3步清掉重复照片", "清掉重复照片")
+    assert ratio == 1.0, "后段整句都被中段说过，覆盖率应为 1.0"
+    assert back_repeat_ratio("3个动作", "三个动作最关键的是第二个") < 0.5
+    # 后段没有实词时不报（没什么可比的）
+    assert back_repeat_ratio("3步清掉重复照片", "「」") == 0.0
