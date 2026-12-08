@@ -1,0 +1,8 @@
+# 开发与测试依赖（不进用户运行环境）
+#
+# 与 scripts/requirements.txt 分开，是为了让「只想用技能」的用户
+# 不必因为跑测试而多装 pytest。
+#
+#   python -m pip install -r requirements-dev.txt
+#   python -m pytest
+pytest>=8.0

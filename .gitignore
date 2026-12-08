@@ -3,9 +3,28 @@
 .env.*
 !.env.example
 image-passage-work/
+.workbuddy
+.idea
+
 
 # 缓存与临时产物
 *.pyc
 __pycache__/
 node_modules/
 .DS_Store
+.pytest_cache/
+
+# 开发期调试产物（scripts/_trace.py 生成，不进版本库）
+_trace/
+skills/image-passage/dist/
+
+#测试
+/test/
+
+# 本机测试环境（pytest 装不进 site-packages 时临时放在工作区）
+.pytest-deps/
+.pytest-wheels/
+.pyc-cache/
+
+# Windows 文件权限修复的备份与恢复记录
+.acl-recovery/

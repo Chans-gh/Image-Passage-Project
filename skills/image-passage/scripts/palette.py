@@ -6,6 +6,16 @@
 
 颜色参数可以写颜色名，也可以直接写 #RRGGBB。表里没有的颜色名会报错：
 请由模型推导一个 HEX 直接传入，并把「颜色名 = HEX」写进 style-lock.md。只依赖标准库。
+
+退出码按「有没有可用的结果」判，不按「有没有未命中」判：
+
+| 情形 | 退出码 | 理由 |
+|---|---|---|
+| 全部命中 | 0 | 都拿到了 |
+| 部分命中 | 0 | 命中的那些是可用结果，不该因为同批里有个没查到就中断整段流程 |
+| 全部未命中 | 1 | 一个可用结果都没有，调用方 `a && b` 该停下问用户 |
+
+只依赖标准库。
 """
 from __future__ import annotations
 
@@ -39,15 +49,23 @@ def resolve(name: str) -> str | None:
 
 
 def cmd_resolve(a: argparse.Namespace) -> None:
-    missing = []
+    """逐名解析。命中与未命中分开记，退出码只说「能不能用」。"""
+    hit: list[str] = []
+    missing: list[str] = []
     for name in a.names:
         hexv = resolve(name)
         if hexv:
+            hit.append(name)
             print(f"{name} = {hexv}")
         else:
             missing.append(name)
             print(f"{name} = ?（表里没有，请推导 HEX 后写入 style-lock.md）")
-    sys.exit(1 if missing else 0)
+    if missing and hit:
+        # 部分命中：退出码 0，但要把「哪几个没查到」说清，否则用户以为全都定了
+        print(f"提示：{len(hit)} 个已解析、{len(missing)} 个未命中（{'、'.join(missing)}）。"
+              "已解析的可以直接写进 style-lock.md，未命中的请推导 HEX。", file=sys.stderr)
+    sys.exit(1 if missing and not hit else 0)
+
 
 
 def cmd_list(_: argparse.Namespace) -> None:

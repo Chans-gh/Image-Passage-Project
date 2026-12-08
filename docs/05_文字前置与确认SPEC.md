@@ -81,14 +81,42 @@ python3 scripts/check_copy.py --spec-dir <项目>/pages
 
 | 类型 | 含义 |
 |---|---|
-| `plan` / `plan-empty` | `plan.md` 结构问题：没有「上图文字」小节 / 小节里没有任何内容 |
+| `plan` / `plan-empty` | `plan.md` 结构问题：没有「上图文字」小节 / 小节里一条都没有（**标注行与未标注行都算「有」**，否则会与 `text-unmarked` 自相矛盾：同一页既说空、又说有一行字） |
 | `spec` | `spec.md` 结构问题：缺少该小节，或 `--spec-dir` 下一个 `P*/spec.md` 都没有 |
-| `text-*` | 图上文字的内容问题，**两个来源共用**：`text-empty`（空「」）、`text-placeholder`（占位词）、`text-absolute` / `text-efficacy` / `text-finance` / `text-induce` / `text-banned`（合规）、`text-count` 与 `text-none`（清单，info 级）、`text-unmarked`（未用「」标注，无法检查） |
-| `text-mismatch` | 两个来源同时给出时，同一页码的图上文字对不上（`spec.md` 提取出错） |
+| `text-*` | 图上文字的内容问题，**两个来源共用**：`text-empty`（空「」）、`text-placeholder`（占位词）、`text-absolute` / `text-efficacy` / `text-finance` / `text-induce` / `text-banned`（合规）、`text-count` 与 `text-none`（清单，info 级）、`text-unmarked`（未用「」标注，**warning**） |
+| `text-mismatch` | 两个来源同时给出时，同一页码的图上文字对不上（`spec.md` 提取出错）。**只报实质差异**——排版差异与来源条补充另记 `text-layout` / `text-supplement`，都是 info 级 |
 
 `text-*` 用来源中立的命名，是因为同一套内容检查对两个来源完全一致；**来源由 `detail` 里的文件名区分**，所以 `text-empty` 可能来自 `plan.md`，也可能来自 `spec.md`。
 
 `spec.sources[].pages[]` 每页给四个字段：`page`、`lines`（逐条 `level` / `text` / `count`）、`unmarked`（未用「」标注的行）、`no_text`（本页是否声明无文字）。
+
+**未用「」标注的行只失去两项检查，不失全部**。`text-unmarked` 记 warning 而不是 info，因为它确实意味着「这一行没进入结构化检查」：
+
+| 检查 | 未标注行 | 原因 |
+|---|---|---|
+| 合规词（`text-absolute` / `-efficacy` / `-finance` / `-induce` / `-banned`） | ✅ **照查**，命中时定位到「某层级（未标注）」 | 找词不需要「」，原文就在那里 |
+| 字数（`text-count`） | ❌ 不计入 | 分不清哪部分是图上文字、哪部分是排版说明 |
+| 两来源逐字比对（`text-mismatch`） | ❌ 不参与 | 没有边界就切不出「一条」来比 |
+
+早先的实现把这一行整条跳过，只报一句「无法检查」——那等于开了一条绕过通道：`- 底部小字：这是全网最好的收纳方法` 在 `--commercial` 下 `errors=0`，绝对化用语一个字都没拦住。**能查的必须照查，查不了的才说查不了。**
+
+### 双源比对的三档判定
+
+两个来源的排版习惯天然不同：`plan.md` 一行里用 `／` 隔开多条，`spec.md` 一条一行；一句话可能在某一边被断成两行；`01 丁俊晖` 可能被拆成 `01` + `丁俊晖`；规格单还会补上来源条与页码（图上有这一行，本来就该落进 spec）。**逐条相等就报 error 会大量误拦**——实测一份 7 页的项目报了 6 个 error，核对下来只有 3 页是真差异。
+
+| 判据 | 结论 | 级别 |
+|---|---|---|
+| 逐条相等 | 一致 | 不报 |
+| 去掉空白标点后字符流相等 | 只是排版差异（断行、拆分、箭头） | `text-layout`，info |
+| 逐条相等，且 spec 多出的都是来源条／页码 | 合法补充 | `text-supplement`，info |
+| 另有实质差异 | 提取出错 | `text-mismatch`，**error**，点名是哪几条 |
+
+`text-mismatch` 的 detail 必须区分两个方向，因为处置完全不同：
+
+- **spec 多出**：要么 `plan.md` 的「上图文字」漏写，要么规格单自己加了字——两份文件谁错不一定，要人看。
+- **spec 漏抄**：规格单必须逐字忠实于策划，**这条基本可以确定是 spec 的错**。
+
+来源条白名单是 `SUPPLEMENT_RE`（来源／引自／转引／转自／数据来源／原始出处）与 `PAGENUM_RE`（`N / M`、`off`）。白名单只能收「这一行的存在与 plan 无关」的内容——**别为了少报 error 往里面加词**，加宽一个词就可能让真差异整体降级。
 
 ## 六、验证
 
